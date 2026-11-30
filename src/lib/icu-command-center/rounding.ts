@@ -22,7 +22,7 @@ export function procedureDetail(procedure: NonNullable<IcuPatientRecord["roundin
 }
 
 export const treatmentOptions = ["Nebulizer", "IPV", "PEP", "CPT", "Inhaler"] as const;
-export const treatmentFrequencies = ["Q4WA", "Q4", "Q6", "TID", "BID"] as const;
+export const treatmentFrequencies = ["Q4WA", "Q4", "Q6", "TID", "BID", "PRN"] as const;
 export function hasVentModality(record: IcuPatientRecord) {
   return record.device_type === "vent" || Boolean(record.rounding_data?.modalities?.vent);
 }

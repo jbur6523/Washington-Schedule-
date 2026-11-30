@@ -551,13 +551,13 @@ describe("ICU patient notes", () => {
     const dialog = within(screen.getByRole("dialog"));
     choose(dialog, "Select bed", "C Pod"); choose(dialog, "Bed", "C223");
     fireEvent.change(dialog.getByRole("combobox", { name: "Treatment" }), { target: { value: "Nebulizer" } });
-    fireEvent.change(dialog.getByLabelText("Frequency"), { target: { value: "Q4WA" } });
+    fireEvent.change(dialog.getByLabelText("Frequency"), { target: { value: "PRN" } });
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("manage_icu_device", expect.objectContaining({
-      target_payload: expect.objectContaining({ device_type: "none", fio2: null, rounding_data: { treatment: expect.objectContaining({ name: "Nebulizer", frequency: "Q4WA" }) } })
+      target_payload: expect.objectContaining({ device_type: "none", fio2: null, rounding_data: { treatment: expect.objectContaining({ name: "Nebulizer", frequency: "PRN" }) } })
     })));
     expect(await screen.findByText("Treatment Only")).toBeInTheDocument();
-    expect(screen.getByText("Nebulizer - Q4WA")).toBeInTheDocument();
+    expect(screen.getByText("Nebulizer - PRN")).toBeInTheDocument();
     expect(mocks.rpc).not.toHaveBeenCalledWith("record_icu_rounding_action", expect.anything());
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(within(screen.getByRole("dialog")).getByLabelText("Device")).toHaveValue("none");

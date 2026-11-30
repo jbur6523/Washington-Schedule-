@@ -22,9 +22,9 @@ describe("ICU treatment and critical actions", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Treatment"), { target: { value: "Nebulizer" } });
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Frequency"), { target: { value: "Q4WA" } });
+    fireEvent.change(screen.getByLabelText("Frequency"), { target: { value: "PRN" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledWith("treatment", { name: "Nebulizer", frequency: "Q4WA" }, patient.updated_at));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith("treatment", { name: "Nebulizer", frequency: "PRN" }, patient.updated_at));
     expect(screen.getByRole("form", { name: "Treatment for C221" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
