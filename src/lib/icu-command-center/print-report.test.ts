@@ -7,7 +7,7 @@ const patient = {
   is_active: true, is_sbt: true, is_critical_vent: true, is_flolan: true, is_prone: true,
   notes: 'Check <script>alert("test")</script> & reassess', updated_at: "2026-10-06T15:00:00Z",
   rounding_data: {
-    sbt: { result: "Pass", at: "2026-10-06T15:00:00Z" },
+    sbt: { result: "Started", at: "2026-10-06T15:00:00Z" },
     procedure: { name: "Bronch", at: "2026-10-06T15:00:00Z" },
     previousSettings: { device_type: "vent", vent_mode: "apvcmv", rate: 20, tidal_volume: 450, peep: 5, fio2: 40 }
   }

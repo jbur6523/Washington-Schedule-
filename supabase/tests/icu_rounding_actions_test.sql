@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions, pg_temp;
-select plan(27);
+select no_plan();
 
 insert into public.icu_patients(id,department_id,bed,device_type,vent_mode,ps,peep,fio2,is_active)
 values('92000000-0000-0000-0000-000000000001','30000000-0000-0000-0000-000000000002','C223','vent','spont',8,5,30,true);
@@ -13,9 +13,9 @@ create function pg_temp.rounding(action text, payload jsonb) returns jsonb langu
   where id = '92000000-0000-0000-0000-000000000001';
 $$;
 select is((select is_sbt from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),false,'Pressure Support alone does not mean SBT');
-select lives_ok($$select pg_temp.rounding('sbt','{"result":"Pass"}')$$,'explicit Pass is saved');
-select is((select is_sbt from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),true,'Pass highlights while on Pressure Support');
-select lives_ok($$select pg_temp.rounding('sbt','{"result":"Pass"}')$$,'repeat Pass during continuous PS is harmless');
+select lives_ok($$select pg_temp.rounding('sbt','{"result":"Started"}')$$,'explicit Started is saved');
+select is((select is_sbt from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),true,'Started highlights while on Pressure Support');
+select lives_ok($$select pg_temp.rounding('sbt','{"result":"Started"}')$$,'repeat Started during continuous PS is harmless');
 select is((select count(*)::int from public.icu_patient_events where icu_patient_id='92000000-0000-0000-0000-000000000001'),1,'continuous PS does not require or create repeated events');
 select is((select vent_mode || ':' || ps || ':' || fio2 from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),'spont:8:30','SBT does not change settings');
 select is((select rounding_data->'previousSettings' from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),null::jsonb,'SBT does not create previous settings');
@@ -23,11 +23,14 @@ select throws_ok($$select pg_temp.rounding('sbt','{"result":"Fail","reason":"Oth
 select lives_ok($$select pg_temp.rounding('sbt','{"result":"Fail","reason":"Poor neuro status"}')$$,'failure is saved');
 select is((select is_sbt from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),false,'failure clears highlight');
 select is((select rounding_data#>>'{sbt,reason}' from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),'Poor neuro status','failure reason persists');
-select pg_temp.rounding('sbt','{"result":"Pass"}');
+select pg_temp.rounding('sbt','{"result":"Started"}');
 update public.icu_patients set vent_mode='apvcmv' where id='92000000-0000-0000-0000-000000000001';
 update public.icu_patients set vent_mode='spont' where id='92000000-0000-0000-0000-000000000001';
 select is((select is_sbt from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),false,'leaving and returning to PS does not restart SBT');
 select is((select rounding_data#>>'{previousSettings,vent_mode}' from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),'apvcmv','actual settings changes preserve the previous settings');
+select pg_temp.rounding('sbt','{"result":"Started"}');
+select lives_ok($$select pg_temp.rounding('sbt','{"result":"Pass"}')$$,'Started can be completed with Pass');
+select ok((select not is_sbt and rounding_data#>>'{sbt,result}'='Pass' from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),'Pass completes trial and remains in snapshot');
 select lives_ok($$select pg_temp.rounding('critical','{"flolan":true,"proned":true,"other":"Secretion burden"}')$$,'multiple Critical options persist together');
 select pg_temp.rounding('note','{"notes":"Test rounding note"}');
 select ok((select is_critical_vent and is_flolan and is_prone from public.icu_patients where id='92000000-0000-0000-0000-000000000001'),'Critical remains active after note updates');

@@ -79,12 +79,14 @@ describe("IcuPatientCard Vent actions", () => {
     expect(screen.queryByText("Last Procedure:")).not.toBeInTheDocument();
   });
 
-  it("retains a passed SBT on continuous Pressure Support and prevents repeat Pass", () => {
-    renderCard(record({ vent_mode: "spont", is_sbt: true, rounding_data: { sbt: { result: "Pass", at: "2026-10-06T15:00:00Z" } } }));
+  it("shows On SBT while Started and allows recording either outcome", () => {
+    renderCard(record({ vent_mode: "spont", is_sbt: true, rounding_data: { sbt: { result: "Started", at: "2026-10-06T15:00:00Z" } } }));
     expect(screen.getByRole("button", { name: "SBT" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("article")).toHaveTextContent("SBT Started: 10/06/2026");
+    expect(screen.getByText("On SBT")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "SBT" }));
-    expect(screen.getByRole("radio", { name: "Pass" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Started" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Pass" })).toBeEnabled();
     expect(screen.getByRole("radio", { name: "Fail" })).toBeEnabled();
   });
 
@@ -234,4 +236,20 @@ describe("IcuReadOnlyCard notes", () => {
     render(<IcuReadOnlyCard record={record({ notes: null })} />);
     expect(screen.queryByText(/Note:/)).not.toBeInTheDocument();
   });
+});
+
+it("shows legacy Pass as passed without an On SBT indicator", () => {
+  renderCard(record({ vent_mode: "spont", is_sbt: true, rounding_data: { sbt: { result: "Pass", at: "2026-10-06T15:00:00Z" } } }));
+  expect(screen.queryByText("On SBT")).not.toBeInTheDocument();
+  expect(screen.getByRole("article")).toHaveTextContent("Passed");
+  fireEvent.click(screen.getByRole("button", { name: "SBT" }));
+  expect(screen.getByRole("radio", { name: "Started" })).toBeEnabled();
+});
+
+it("saves Started without a failure reason", async () => {
+  const callbacks = renderCard(record({ vent_mode: "spont" }));
+  fireEvent.click(screen.getByRole("button", { name: "SBT" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Started" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(callbacks.onRoundingAction).toHaveBeenCalledWith("sbt", { result: "Started", reason: "", other: "" }, expect.any(String)));
 });

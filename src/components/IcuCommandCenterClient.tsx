@@ -626,6 +626,7 @@ export function IcuPatientCard({
       <div className="order-1 min-w-0 rounded-xl bg-teal-50/60 md:contents">
       <div className="order-1 min-w-0 rounded-xl p-3 md:col-start-1 md:row-start-1 md:bg-teal-50/60">
           <IcuRoomFlag record={record} saving={actionSaving} onSave={onRoundingAction} roomClass={accentTextClass} />
+          {activeSbt(record) && <span className="mt-1 inline-block rounded-full bg-blue-100 px-2 py-1 text-xs font-bold text-blue-900">On SBT</span>}
           <h3 className={`mt-1 text-base font-black ${titleTextClass}`}>
             {record.device_type === "vent" ? formatVentCardTitle(record) : formatIcuDeviceSummary(record)}
           </h3>
@@ -653,7 +654,7 @@ export function IcuPatientCard({
             <p className="text-xs font-extrabold text-slate-800">Rounding Snapshot</p>
             {record.rounding_data?.previousSettings && <p><strong>Previous Settings:</strong> {formatIcuDeviceSummary(record.rounding_data.previousSettings as IcuPatientRecord)} · {formatIcuSettings(record.rounding_data.previousSettings as IcuPatientRecord)}</p>}
             {record.rounding_data?.extubation && <p><strong>Extubated:</strong> {roundingDate(record.rounding_data.extubation.at)} · {record.rounding_data.extubation.modality === "none" ? "No new modality" : icuDeviceLabels[record.rounding_data.extubation.modality]}{record.rounding_data.extubation.modality !== "none" && <> · {formatIcuSettings({ ...record.rounding_data.extubation.settings, device_type: record.rounding_data.extubation.modality } as IcuPatientRecord)}</>}</p>}
-            {record.rounding_data?.sbt && <p><strong>{activeSbt(record) ? "SBT Started:" : "Last SBT:"}</strong> {activeSbt(record) ? roundingDate(record.rounding_data.sbt.at) : `${record.rounding_data.sbt.result === "Pass" ? "Passed" : "Failed"}${record.rounding_data.sbt.reason ? ` — ${record.rounding_data.sbt.reason}` : ""} — ${roundingDate(record.rounding_data.sbt.at)}`}</p>}
+            {record.rounding_data?.sbt && <p><strong>{activeSbt(record) ? "SBT Started:" : "Last SBT:"}</strong> {activeSbt(record) ? roundingDate(record.rounding_data.sbt.at) : `${record.rounding_data.sbt.result === "Started" ? "Started" : record.rounding_data.sbt.result === "Pass" ? "Passed" : "Failed"}${record.rounding_data.sbt.reason ? ` — ${record.rounding_data.sbt.reason}` : ""} — ${roundingDate(record.rounding_data.sbt.at)}`}</p>}
             {record.is_critical_vent && <p><strong>Critical:</strong> {criticalDetail(record)}</p>}
             {record.rounding_data?.treatment && <p><strong>Treatment:</strong> {treatmentDetail(record.rounding_data.treatment)}</p>}
             {record.rounding_data?.procedure && <p><strong>Last Procedure:</strong> {procedureDetail(record.rounding_data.procedure)}</p>}

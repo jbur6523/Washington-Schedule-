@@ -33,7 +33,7 @@ export type IcuPatientRecord = {
     extubation?: { at: string; modality: IcuDeviceType; settings: Record<string, number | null> };
     treatment?: { name: string; frequency: string; at: string };
     modalities?: Partial<Record<IcuDeviceType, Record<string, string | number | boolean | null>>>;
-    sbt?: { result: "Pass" | "Fail"; at: string; reason?: string | null };
+    sbt?: { result: "Started" | "Pass" | "Fail"; at: string; reason?: string | null };
     criticalOther?: string | null;
     procedure?: { name: string; at: string; other?: string | null; trachType?: string; size?: string; xlt?: boolean; date?: string | null };
     previousSettings?: Partial<IcuPatientRecord>;

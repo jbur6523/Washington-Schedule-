@@ -27,7 +27,7 @@ export function IcuRoundingActions({ record, saving, onSave, onToggleStandby, on
   const inputClass = "mt-1 min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-hospital-ink";
   const choiceClass = "flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold";
   const needsOther = (panel === "sbt" && result === "Fail" && reason === "Other") || (panel === "critical" && criticalOther) || (panel === "procedure" && procedure === "Other");
-  const valid = (panel !== "critical" || hasVent) && (panel !== "treatment" || Boolean(treatment && frequency)) && (!needsOther || Boolean(other.trim())) && (panel === "sbt" ? result === "Pass" || (result === "Fail" && Boolean(reason)) : panel === "procedure" ? Boolean(procedure) && (procedure !== "Trach" || Boolean(trachType && size)) : true);
+  const valid = (panel !== "critical" || hasVent) && (panel !== "treatment" || Boolean(treatment && frequency)) && (!needsOther || Boolean(other.trim())) && (panel === "sbt" ? result === "Started" || result === "Pass" || (result === "Fail" && Boolean(reason)) : panel === "procedure" ? Boolean(procedure) && (procedure !== "Trach" || Boolean(trachType && size)) : true);
 
   return <div className="mt-3">
     <div className="flex flex-wrap gap-2" aria-label={`Quick actions for ${record.bed}`}>
@@ -72,8 +72,8 @@ export function IcuRoundingActions({ record, saving, onSave, onToggleStandby, on
       }}>
       <p className="text-sm font-black text-hospital-ink">{panel === "sbt" ? "Document SBT" : panel === "critical" ? "Critical status" : panel === "treatment" ? "Record treatment" : "Record procedure"}</p>
       {panel === "sbt" && <>
-        {active && <p className="text-xs text-emerald-800">SBT is active on Pressure Support. No repeat Pass is needed.</p>}
-        <div className="grid grid-cols-2 gap-2">{["Pass", "Fail"].map(value => <label key={value} className={choiceClass}><input type="radio" name={`sbt-${record.id}`} value={value} checked={result === value} onChange={() => setResult(value)} disabled={saving || (active && value === "Pass")} />{value}</label>)}</div>
+        {active && <p className="text-xs text-emerald-800">SBT is in progress. Record Pass or Fail when the trial is complete.</p>}
+        <div className="grid grid-cols-3 gap-2">{["Started", "Pass", "Fail"].map(value => <label key={value} className={choiceClass}><input type="radio" name={`sbt-${record.id}`} value={value} checked={result === value} onChange={() => setResult(value)} disabled={saving || (active && value === "Started")} />{value}</label>)}</div>
         {result === "Fail" && <label className="block text-xs font-bold">Failure reason<select required value={reason} onChange={e => setReason(e.target.value)} disabled={saving} className={inputClass}><option value="">Select reason</option>{sbtFailureReasons.map(value => <option key={value}>{value}</option>)}</select></label>}
       </>}
       {panel === "critical" && <div className="grid gap-2 sm:grid-cols-3">{[

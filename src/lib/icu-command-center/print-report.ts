@@ -52,7 +52,7 @@ export function buildIcuRoundingReport(records: IcuPatientRecord[], department: 
       ${row("Airway", formatIcuAirway(record))}
       ${row("Current Settings", record.device_type === "vent" ? `${formatIcuDeviceSummary(record)} · ${formatIcuSettings(record)}` : formatIcuSettings(record))}
       ${previous ? row("Previous Settings", `${formatIcuDeviceSummary(previous as IcuPatientRecord)} · ${formatIcuSettings(previous as IcuPatientRecord)}`) : ""}
-      ${sbt ? row(activeSbt(record) ? "SBT Started" : "Last SBT", activeSbt(record) ? roundingDate(sbt.at) : `${sbt.result === "Pass" ? "Passed" : "Failed"}${sbt.reason ? ` — ${sbt.reason}` : ""} — ${roundingDate(sbt.at)}`) : ""}
+      ${sbt ? row(activeSbt(record) ? "SBT Started" : "Last SBT", activeSbt(record) ? roundingDate(sbt.at) : `${sbt.result === "Started" ? "Started" : sbt.result === "Pass" ? "Passed" : "Failed"}${sbt.reason ? ` — ${sbt.reason}` : ""} — ${roundingDate(sbt.at)}`) : ""}
       ${row("Critical", criticalDetail(record))}
       ${row("Treatment", treatmentDetail(record.rounding_data?.treatment))}
       ${row("Last Procedure", procedureDetail(record.rounding_data?.procedure))}

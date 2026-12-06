@@ -99,7 +99,7 @@ describe("ICU 07:00/19:00 operational shifts", () => {
 
 describe("Vent status presentation", () => {
   it("uses Critical, Standby, and SBT color priority while retaining every modifier", () => {
-    const sbt = vent({ is_sbt: true, vent_mode: "spont", rounding_data: { sbt: { result: "Pass", at: "2026-10-06T15:00:00Z" } } });
+    const sbt = vent({ is_sbt: true, vent_mode: "spont", rounding_data: { sbt: { result: "Started", at: "2026-10-06T15:00:00Z" } } });
     expect(ventCardTone(sbt)).toBe("sbt");
     expect(formatVentCardTitle(sbt)).toBe("Vent – Pressure Support");
     expect(activeVentModifierLabels(sbt)).toEqual(["SBT"]);

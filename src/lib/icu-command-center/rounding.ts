@@ -8,8 +8,8 @@ export function roundingDate(value: string) {
   return new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "2-digit", day: "2-digit", year: "numeric" }).format(new Date(value));
 }
 export function activeSbt(record: IcuPatientRecord) {
-  return record.is_active && record.device_type === "vent" && record.vent_mode === "spont"
-    && record.is_sbt && record.rounding_data?.sbt?.result === "Pass";
+  return record.is_active && record.device_type === "vent"
+    && record.is_sbt && record.rounding_data?.sbt?.result === "Started";
 }
 export function criticalDetail(record: IcuPatientRecord) {
   if (!record.is_critical_vent) return "";
