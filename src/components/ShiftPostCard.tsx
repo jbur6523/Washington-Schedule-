@@ -1,4 +1,4 @@
-import { ArrowRightLeft, CalendarX, ClipboardCheck, SearchCheck } from "lucide-react";
+import { ArrowRightLeft, CalendarDays, CalendarX, ClipboardCheck, Clock } from "lucide-react";
 import { StaffTypeBadge } from "@/components/StaffTypeBadge";
 import { StatusChip } from "@/components/StatusChip";
 import type { ShiftPost, ShiftPostType } from "@/data/mockSchedule";
@@ -20,7 +20,7 @@ const typeIcon = {
   "Switch Requested": ArrowRightLeft,
   "Coverage Requested": ClipboardCheck,
   "Wants Off": CalendarX,
-  "Short Shift": SearchCheck
+  "Short Shift": CalendarDays
 };
 
 const typeHelp = {
@@ -49,6 +49,9 @@ export function ShiftPostCard({
   const hasSwitchRequest = statuses.includes("Switch Requested");
   const hasWantsOffRequest = statuses.includes("Wants Off");
   const title = statuses.length > 1 ? statuses.join(" + ") : post.type;
+  const chips = statuses.map((status) => (
+    <StatusChip key={status} status={status} intensity={post.coverageIntensity} compact />
+  ));
   const actionButtons = [
     (post.type === "Coverage Requested" ||
       post.type === "Wants Off" ||
@@ -68,26 +71,46 @@ export function ShiftPostCard({
 
   return (
     <article className="rounded-3xl border border-white bg-white/95 p-5 shadow-soft">
-      <div className="flex items-start gap-3">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-50 text-cyan-700">
-          <Icon size={21} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs font-extrabold uppercase tracking-wide text-slate-400">
-              {post.day} - {post.shiftTypeLabel ?? "Shift"} - {post.shiftTime}
-            </p>
-            {statuses.map((status) => (
-              <StatusChip key={status} status={status} intensity={post.coverageIntensity} compact />
-            ))}
+      {post.type === "Short Shift" ? (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-xl font-black tracking-tight text-hospital-ink">
+              <Icon aria-hidden="true" size={21} className="shrink-0 text-cyan-700" />
+              <time dateTime={post.shiftDate}>{post.day}</time>
+            </h3>
+            {chips}
           </div>
-          <h3 className="mt-2 text-base font-black leading-6 text-hospital-ink">{title}</h3>
-          <p className="mt-1 text-xs font-extrabold uppercase tracking-wide text-slate-400">
-            {typeHelp[post.type]}
+          <p className="mt-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl bg-cyan-50 px-3 py-2 text-cyan-900">
+            <span className="text-sm font-extrabold">{post.shiftTypeLabel ?? "Shift"}</span>
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-lg font-black tabular-nums">
+              <Clock aria-hidden="true" size={17} />
+              {post.shiftTime.replace(/\s*-\s*/, " – ")}
+            </span>
           </p>
-          <p className="mt-1 text-sm font-semibold leading-6 text-slate-600">{post.description}</p>
+          <p className="mt-3 text-sm font-semibold leading-6 text-slate-700">
+            {post.description || typeHelp[post.type]}
+          </p>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-start gap-3">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-cyan-50 text-cyan-700">
+            <Icon size={21} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-slate-400">
+                {post.day} - {post.shiftTypeLabel ?? "Shift"} - {post.shiftTime}
+              </p>
+              {chips}
+            </div>
+            <h3 className="mt-2 text-base font-black leading-6 text-hospital-ink">{title}</h3>
+            <p className="mt-1 text-xs font-extrabold uppercase tracking-wide text-slate-400">
+              {typeHelp[post.type]}
+            </p>
+            <p className="mt-1 text-sm font-semibold leading-6 text-slate-600">{post.description}</p>
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-slate-50 px-3 py-3">
         <div className="min-w-0">
