@@ -154,7 +154,7 @@ export function resolveCurrentShiftStatus(
   };
 }
 
-export function updatedByName(update: ShiftStatusUpdate | null) {
+export function updatedByName(update: Pick<ShiftStatusUpdate, "staff_profiles" | "updated_by_name"> | null) {
   if (!update) {
     return "Unknown";
   }

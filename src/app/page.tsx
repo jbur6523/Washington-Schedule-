@@ -67,10 +67,14 @@ export default async function Home({ searchParams }: { searchParams?: Promise<Re
   }
 
   const landingPath = authenticatedLandingPath(auth.context);
-  const explicitScheduleView = (await searchParams)?.view === "schedule" && canViewIcuCommandCenter(auth.context);
+  const params = await searchParams;
+  const explicitScheduleView = params?.view === "schedule" && canViewIcuCommandCenter(auth.context);
   if (landingPath !== "/" && !explicitScheduleView) {
     redirect(landingPath);
   }
 
-  return <AppClient authContext={auth.context} />;
+  const tab = params?.tab;
+  const initialTab = tab === "cover-switch" || tab === "shift-board" ? "shift-board"
+    : tab === "time-card" || tab === "manage-schedule" || tab === "staff" || tab === "gossip" ? tab : "schedule";
+  return <AppClient authContext={auth.context} initialTab={initialTab} />;
 }

@@ -1,3 +1,4 @@
+import { memo, useMemo } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { StaffTypeBadge } from "@/components/StaffTypeBadge";
 import { StatusChip } from "@/components/StatusChip";
@@ -20,7 +21,8 @@ type DayScheduleCardProps = {
   availabilityByShift?: Record<string, string>;
   availabilitySaving?: boolean;
   onToggleAvailability?: (target: AvailabilityTarget, activeOverrideId?: string) => void;
-  onToggle: () => void;
+  onToggle?: () => void;
+  onToggleDay?: (day: string) => void;
 };
 
 function hasCoverageRequest(entry: ScheduleEntry, coverageRequestEntries: ScheduleEntry[]) {
@@ -42,6 +44,16 @@ function isCountableRtStaffEntry(entry: ScheduleEntry) {
   const isRtEmploymentType = entry.staffType === "Full-time" || entry.staffType === "Per diem";
 
   return isRtEmploymentType && operationalRole === "none";
+}
+
+function countsByShift(entries: ScheduleEntry[], rtOnly: boolean) {
+  const counts = { day: 0, night: 0, all: 0 };
+  for (const entry of entries) {
+    if (rtOnly && !isCountableRtStaffEntry(entry)) continue;
+    counts[getShiftCategory(entry)] += 1;
+    counts.all += 1;
+  }
+  return counts;
 }
 
 function StaffScheduleRow({
@@ -155,36 +167,36 @@ function ShiftAlertRow({ post }: { post: ShiftPost }) {
 }
 
 function ShiftGroup({
-  dayName,
+  day,
   title,
   shiftCategory,
-  scheduled,
-  available,
-  coverageRequestEntries,
-  posts,
+  scheduledRtCount,
+  availableRtCount,
   shiftNotes,
-  availabilityTarget,
-  activeAvailabilityOverrideId,
+  availabilityByShift,
   availabilitySaving,
   onToggleAvailability
 }: {
-  dayName: ScheduleDay["day"];
+  day: ScheduleDay;
   title: string;
   shiftCategory: "day" | "night";
-  scheduled: ScheduleEntry[];
-  available: ScheduleEntry[];
-  coverageRequestEntries: ScheduleEntry[];
-  posts: ShiftPost[];
+  scheduledRtCount: number;
+  availableRtCount: number;
   shiftNotes?: Record<string, string>;
-  availabilityTarget?: AvailabilityTarget | null;
-  activeAvailabilityOverrideId?: string;
+  availabilityByShift?: Record<string, string>;
   availabilitySaving?: boolean;
   onToggleAvailability?: (target: AvailabilityTarget, activeOverrideId?: string) => void;
 }) {
-  const shiftPosts = posts.filter((post) => getShiftCategory(post) === shiftCategory);
+  const scheduled = day.scheduled.filter((entry) => getShiftCategory(entry) === shiftCategory);
+  const available = day.available.filter((entry) => getShiftCategory(entry) === shiftCategory);
+  const shiftPosts = day.shiftPosts.filter((post) => getShiftCategory(post) === shiftCategory);
   const shiftAlerts = shiftPosts.filter((post) => post.scope === "shift" && post.status === "Short Shift");
-  const scheduledRtCount = scheduled.filter(isCountableRtStaffEntry).length;
-  const availableRtCount = available.filter(isCountableRtStaffEntry).length;
+  // Keep the original shift target even when the displayed Lead has different hours.
+  const availabilityTarget = getAvailabilityTarget(day, shiftCategory, [...scheduled, ...available]);
+  const activeAvailabilityOverrideId = availabilityTarget
+    ? availabilityByShift?.[availabilityKey(availabilityTarget)]
+    : undefined;
+  scheduled.sort((a, b) => Number(Boolean(b.isShiftLead)) - Number(Boolean(a.isShiftLead)));
 
   return (
     <section className="space-y-2">
@@ -201,7 +213,7 @@ function ShiftGroup({
 
       <div className="space-y-2">
         {scheduled.map((entry) => {
-          const coverageRequested = hasCoverageRequest(entry, coverageRequestEntries);
+          const coverageRequested = hasCoverageRequest(entry, day.coverageRequests);
           const employeePosts = shiftPosts.filter(
             (post) =>
               post.scope === "employee" &&
@@ -210,11 +222,11 @@ function ShiftGroup({
                 : post.targetStaffName === entry.staffName) &&
               (post.status === "Switch Requested" || post.status === "Coverage Requested" || post.status === "Wants Off")
           );
-          const note = shiftNotes?.[`${entry.staffName}-${dayName}-${entry.shiftTime}`];
+          const note = shiftNotes?.[`${entry.staffName}-${day.day}-${entry.shiftTime}`];
 
           return (
             <StaffScheduleRow
-              key={`${entry.staffName}-${entry.shiftTime}-scheduled`}
+              key={entry.id ?? `${entry.staffName}-${entry.shiftTime}-scheduled`}
               entry={entry}
               variant="scheduled"
               coverageRequested={coverageRequested}
@@ -323,7 +335,7 @@ function shouldShowShift(
   return getShiftCategory(item) === shiftFilter;
 }
 
-export function DayScheduleCard({
+export const DayScheduleCard = memo(function DayScheduleCard({
   day,
   expanded,
   shiftFilter,
@@ -331,29 +343,18 @@ export function DayScheduleCard({
   availabilityByShift,
   availabilitySaving,
   onToggleAvailability,
-  onToggle
+  onToggle,
+  onToggleDay
 }: DayScheduleCardProps) {
-  const dayScheduled = day.scheduled.filter((entry) => getShiftCategory(entry) === "day");
-  const nightScheduled = day.scheduled.filter((entry) => getShiftCategory(entry) === "night");
-  const dayAvailable = day.available.filter((entry) => getShiftCategory(entry) === "day");
-  const nightAvailable = day.available.filter((entry) => getShiftCategory(entry) === "night");
-  const visibleScheduled = day.scheduled.filter((entry) => shouldShowShift(shiftFilter, entry));
-  const visibleAvailable = day.available.filter((entry) => shouldShowShift(shiftFilter, entry));
-  const visibleCoverageRequests = day.coverageRequests.filter((entry) => shouldShowShift(shiftFilter, entry));
-  const visiblePosts = day.shiftPosts.filter((post) => shouldShowShift(shiftFilter, post));
-  const visibleScheduledRtCount = visibleScheduled.filter(isCountableRtStaffEntry).length;
-  const visibleAvailableRtCount = visibleAvailable.filter(isCountableRtStaffEntry).length;
-  const alertPosts = getDayAlertPosts(visiblePosts);
-  const showDayShift = shouldShowShift(shiftFilter, { shiftTime: "06:30-19:00", shiftCategory: "day" });
-  const showNightShift = shouldShowShift(shiftFilter, { shiftTime: "18:30-07:00", shiftCategory: "night" });
-  const dayAvailabilityTarget = getAvailabilityTarget(day, "day", [...dayScheduled, ...dayAvailable]);
-  const nightAvailabilityTarget = getAvailabilityTarget(day, "night", [...nightScheduled, ...nightAvailable]);
-  const dayAvailabilityOverrideId = dayAvailabilityTarget
-    ? availabilityByShift?.[availabilityKey(dayAvailabilityTarget)]
-    : undefined;
-  const nightAvailabilityOverrideId = nightAvailabilityTarget
-    ? availabilityByShift?.[availabilityKey(nightAvailabilityTarget)]
-    : undefined;
+  const counts = useMemo(() => ({
+    scheduled: countsByShift(day.scheduled, true),
+    available: countsByShift(day.available, true),
+    coverage: countsByShift(day.coverageRequests, false)
+  }), [day]);
+  const alertPosts = useMemo(
+    () => getDayAlertPosts(day.shiftPosts.filter((post) => shouldShowShift(shiftFilter, post))),
+    [day.shiftPosts, shiftFilter]
+  );
   const shiftSubtitle =
     shiftFilter === "all"
       ? "Day + Night"
@@ -365,7 +366,7 @@ export function DayScheduleCard({
     <article className="overflow-hidden rounded-2xl border border-white bg-white/95 shadow-soft">
       <button
         type="button"
-        onClick={onToggle}
+        onClick={onToggleDay ? () => onToggleDay(day.day) : onToggle}
         className="flex w-full items-start justify-between gap-3 p-4 text-left"
         aria-expanded={expanded}
       >
@@ -375,8 +376,8 @@ export function DayScheduleCard({
             {shiftSubtitle}
           </p>
           <p className="mt-1 text-sm font-semibold leading-5 text-slate-500">
-            {visibleScheduledRtCount} scheduled - {visibleAvailableRtCount} available -{" "}
-            {visibleCoverageRequests.length} coverage requested
+            {counts.scheduled[shiftFilter]} scheduled - {counts.available[shiftFilter]} available -{" "}
+            {counts.coverage[shiftFilter]} coverage requested
           </p>
           <span className="mt-2 inline-flex text-xs font-extrabold text-cyan-700">
             {expanded ? "View less" : "View more"}
@@ -401,34 +402,28 @@ export function DayScheduleCard({
 
       {expanded && (
         <div className="space-y-3 border-t border-slate-100 p-3.5">
-          {showDayShift && (
+          {shiftFilter !== "night" && (
             <ShiftGroup
-              dayName={day.day}
+              day={day}
               title="Day Shift 06:30-19:00"
               shiftCategory="day"
-              scheduled={dayScheduled}
-              available={dayAvailable}
-              coverageRequestEntries={day.coverageRequests}
-              posts={day.shiftPosts}
+              scheduledRtCount={counts.scheduled.day}
+              availableRtCount={counts.available.day}
               shiftNotes={shiftNotes}
-              availabilityTarget={dayAvailabilityTarget}
-              activeAvailabilityOverrideId={dayAvailabilityOverrideId}
+              availabilityByShift={availabilityByShift}
               availabilitySaving={availabilitySaving}
               onToggleAvailability={onToggleAvailability}
             />
           )}
-          {showNightShift && (
+          {shiftFilter !== "day" && (
             <ShiftGroup
-              dayName={day.day}
+              day={day}
               title="Night Shift 18:30-07:00"
               shiftCategory="night"
-              scheduled={nightScheduled}
-              available={nightAvailable}
-              coverageRequestEntries={day.coverageRequests}
-              posts={day.shiftPosts}
+              scheduledRtCount={counts.scheduled.night}
+              availableRtCount={counts.available.night}
               shiftNotes={shiftNotes}
-              availabilityTarget={nightAvailabilityTarget}
-              activeAvailabilityOverrideId={nightAvailabilityOverrideId}
+              availabilityByShift={availabilityByShift}
               availabilitySaving={availabilitySaving}
               onToggleAvailability={onToggleAvailability}
             />
@@ -437,4 +432,4 @@ export function DayScheduleCard({
       )}
     </article>
   );
-}
+});

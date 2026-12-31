@@ -48,4 +48,23 @@ describe("Cover/Switch date expiration", () => {
     });
     expect(result.current).toEqual([posts[1]]);
   });
+
+  it.each([
+    ["2026-03-08", "2026-03-08T08:00:00Z", 23],
+    ["2026-11-01", "2026-11-01T07:00:00Z", 25]
+  ] as const)("expires at local midnight on %s without per-second polling", (date, instant, hours) => {
+    vi.setSystemTime(new Date(instant));
+    const posts = [post(date)];
+    const { result, rerender, unmount } = renderHook(() => useCurrentCoveragePosts(posts, "America/Los_Angeles"));
+    const initial = result.current;
+    const formatter = vi.spyOn(Intl, "DateTimeFormat");
+    act(() => vi.advanceTimersByTime(hours * 3_600_000 - 1));
+    rerender();
+    expect(formatter).not.toHaveBeenCalled();
+    expect(result.current).toBe(initial);
+    act(() => vi.advanceTimersByTime(1));
+    expect(result.current).toEqual([]);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

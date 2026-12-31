@@ -133,6 +133,20 @@ describe("schedule refresh lifecycle", () => {
     expect(result.current.state.loading).toBe(false);
   });
 
+  it("rechecks a hidden edit when returning before the current read has finished", async () => {
+    const first = deferred();
+    mocks.load.mockReturnValueOnce(first.promise);
+    renderHook(() => useActiveSchedule({ authContext, includeHistory: false }));
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => mocks.changes.get("shift_requests")!());
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await tick(250);
+    await act(async () => first.resolve(snapshot));
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(mocks.load.mock.calls[1][0].change).toBeUndefined();
+  });
+
   it("does not reuse data across accounts", async () => {
     const { result, rerender } = renderHook(({ user }) => useActiveSchedule({ authContext: { ...authContext, authUserId: user }, includeHistory: false }), { initialProps: { user: "one" } });
     await tick();
@@ -140,6 +154,55 @@ describe("schedule refresh lifecycle", () => {
     expect(result.current.state.loading).toBe(true);
     await tick();
     expect(mocks.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for the employee to open Schedule before fetching on a Staff deep link", async () => {
+    const { rerender } = renderHook(({ visible }) => useActiveSchedule({ authContext, visible, includeHistory: false }),
+      { initialProps: { visible: false } });
+    act(() => mocks.changes.get("shift_requests")!());
+    await tick(120_000);
+    expect(mocks.load).not.toHaveBeenCalled();
+    rerender({ visible: true });
+    await tick();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    rerender({ visible: false });
+    await tick(30_000);
+    rerender({ visible: true });
+    await tick();
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    expect(mocks.removeChannel).not.toHaveBeenCalled();
+  });
+
+  it("coalesces an offer echo before confirmation without losing later edits", async () => {
+    const { result } = renderHook(() => useActiveSchedule({ authContext, includeHistory: false }));
+    await tick();
+    act(() => mocks.changes.get("shift_request_offers")!());
+    await act(async () => result.current.refresh("requests"));
+    await tick(300);
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(mocks.load.mock.calls[1][0].change).toBe("requests");
+    act(() => mocks.changes.get("user_schedule_overrides")!());
+    await tick(250);
+    expect(mocks.load.mock.calls[2][0].change).toBe("overrides");
+  });
+
+  it("restores a personal view entered while a full refresh discarded old personal rows", async () => {
+    const activeSchedule = { version: {}, requests: [], offers: [], overrides: [], shortages: [] } as unknown as ScheduleSnapshot["activeSchedule"];
+    const ready = { ...snapshot, activeSchedule, personalEntries: [] };
+    const full = deferred();
+    mocks.load.mockResolvedValueOnce(ready).mockReturnValueOnce(full.promise).mockResolvedValueOnce(ready);
+    const { result, rerender } = renderHook(({ personal }) => useActiveSchedule({ authContext, personal, includeHistory: false }),
+      { initialProps: { personal: true } });
+    await tick();
+    rerender({ personal: false });
+    act(() => { void result.current.refresh(); });
+    rerender({ personal: true });
+    expect(result.current.state.ownSchedule).not.toBeNull();
+    await act(async () => full.resolve({ ...snapshot, activeSchedule }));
+    await tick();
+    expect(mocks.load.mock.calls[2][0].change).toBe("personal");
+    expect(result.current.state.personalLoading).toBe(false);
+    expect(result.current.state.ownSchedule).not.toBeNull();
   });
 
   it("handles rejected requests, permits retry, and releases timers on unmount", async () => {

@@ -5,7 +5,7 @@ import { fetchOfficialVentCount } from "@/lib/shift-status/client-queries";
 import type { OfficialVentCountUpdate } from "@/lib/shift-status/types";
 import { createClient } from "@/lib/supabase/client";
 
-export function useOfficialVentCount(departmentId: string) {
+export function useOfficialVentCount(departmentId: string, { pauseWhenHidden = false } = {}) {
   const [loadedUpdate, setLoadedUpdate] = useState<OfficialVentCountUpdate | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -45,15 +45,17 @@ export function useOfficialVentCount(departmentId: string) {
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void load(true);
-    }, 0);
-    const interval = window.setInterval(() => {
-      void load(false);
-    }, 60_000);
+    let disposed = false;
+    const refresh = (initial = false) => {
+      if (!disposed && (!pauseWhenHidden || document.visibilityState !== "hidden")) void load(initial);
+    };
+    const refreshVisible = () => refresh();
+    const timer = window.setTimeout(() => refresh(true), 0);
+    const interval = window.setInterval(refreshVisible, 60_000);
+    if (pauseWhenHidden) document.addEventListener("visibilitychange", refreshVisible);
     const supabase = createClient();
     const channel = supabase
-      .channel(`official-vent-count-${departmentId}`)
+      .channel(pauseWhenHidden ? `employee-vent-${departmentId}-${crypto.randomUUID()}` : `official-vent-count-${departmentId}`)
       .on(
         "postgres_changes",
         {
@@ -62,18 +64,21 @@ export function useOfficialVentCount(departmentId: string) {
           table: "official_vent_count_updates",
           filter: `department_id=eq.${departmentId}`
         },
-        () => {
-          void load(false);
-        }
+        refreshVisible
       )
       .subscribe();
 
     return () => {
+      disposed = true;
       window.clearTimeout(timer);
       window.clearInterval(interval);
+      if (pauseWhenHidden) {
+        document.removeEventListener("visibilitychange", refreshVisible);
+        latestRequestId.current += 1;
+      }
       void supabase.removeChannel(channel);
     };
-  }, [departmentId, load]);
+  }, [departmentId, load, pauseWhenHidden]);
 
   return {
     update: loadedUpdate,

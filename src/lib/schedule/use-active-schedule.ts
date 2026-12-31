@@ -1,110 +1,204 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
 import { createClient } from "@/lib/supabase/client";
-import { loadScheduleSnapshot, type ScheduleSnapshot } from "./load-active-schedule";
+import { loadScheduleSnapshot, type ScheduleChange, type ScheduleSnapshot } from "./load-active-schedule";
+import { adaptActiveSchedule } from "./supabase-schedule";
 
 const emptySnapshot: ScheduleSnapshot = {
   activeSchedule: null, timezone: "America/Los_Angeles", error: ""
 };
 let subscriptionId = 0;
+type Refresh = (change?: ScheduleChange) => Promise<void>;
+type View = { includeHistory: boolean; historyStart?: string; personal: boolean; visible: boolean };
+type Pending = ScheduleChange | "all";
 
-export function useActiveSchedule({ authContext, includeHistory, developmentFallback = false }: {
+const changeByTable: Record<string, Pending> = {
+  departments: "all", schedule_versions: "all", schedule_entries: "all", shift_shortages: "shortages",
+  user_schedule_overrides: "overrides", shift_requests: "requests", shift_request_offers: "offers",
+  coworker_titles: "titles", staff_profiles: "all"
+};
+
+function needsHistory(snapshot: ScheduleSnapshot, start?: string) {
+  return snapshot.windowStart !== null && (!snapshot.windowStart || !start || snapshot.windowStart > start);
+}
+
+function merge(current: Pending | undefined, next: Pending): Pending {
+  if (!current || current === next) return next;
+  if ([current, next].every(key => key === "requests" || key === "offers" || key === "overrides")) {
+    // Refreshing overrides also reconciles active requests and personal offers.
+    return current === "overrides" || next === "overrides" ? "overrides" : "requests";
+  }
+  return "all";
+}
+
+export function useActiveSchedule({
+  authContext, includeHistory, historyStart, personal = false, visible = true, developmentFallback = false
+}: {
   authContext: AuthenticatedUserContext;
   includeHistory: boolean;
+  historyStart?: string;
+  personal?: boolean;
+  visible?: boolean;
   developmentFallback?: boolean;
 }) {
-  const { authUserId, departmentId, staffProfileId } = authContext;
-  const scope = JSON.stringify([authUserId, departmentId, staffProfileId, includeHistory, developmentFallback]);
+  const { authUserId, profileId, departmentId, staffProfileId, role, operationsRole } = authContext;
+  const scope = JSON.stringify([authUserId, profileId, departmentId, staffProfileId, role, operationsRole, developmentFallback]);
   const [loaded, setLoaded] = useState<{ scope: string; snapshot: ScheduleSnapshot } | null>(null);
-  const refreshRef = useRef<() => Promise<void>>(async () => {});
-  const refresh = useCallback(() => refreshRef.current(), []);
+  const refreshRef = useRef<Refresh>(async () => {});
+  const refresh = useCallback<Refresh>(change => refreshRef.current(change), []);
+  const viewRef = useRef<(view: View) => void>(() => {});
 
   useEffect(() => {
     if (developmentFallback) return;
-
     const supabase = createClient();
-    const controller = new AbortController();
+    let view: View = { includeHistory: false, personal: false, visible: false };
     let disposed = false;
-    let pending = false;
+    let controller = new AbortController();
+    let snapshot: ScheduleSnapshot | undefined;
+    let pending: Pending | undefined;
     let inFlight: Promise<void> | null = null;
     let refreshTimer: ReturnType<typeof setTimeout> | undefined;
-    let changedWhileWaiting = false;
+    let event: Pending | undefined;
+    let checkedAt = 0;
 
-    // One request at a time. Changes during a request queue a trailing refresh,
-    // so an edit cannot be lost behind a response that started before the edit.
-    const run = (): Promise<void> => {
+    // One serialized writer for the verified session. An edit during a read
+    // gets a trailing pass, which the initiating action also awaits.
+    const run: Refresh = (change) => {
       if (disposed) return Promise.resolve();
-      pending = true;
+      pending = merge(pending, change ?? "all");
       if (inFlight) return inFlight;
+      const current = controller;
       inFlight = (async () => {
-        while (pending && !disposed) {
-          pending = false;
-          let snapshot: ScheduleSnapshot;
+        while (pending && !current.signal.aborted) {
+          const reason: Pending = pending;
+          pending = undefined;
+          const requested = view;
+          let result: ScheduleSnapshot;
           try {
-            snapshot = await loadScheduleSnapshot({
-              supabase, departmentId, staffProfileId, includeHistory, signal: controller.signal
+            result = await loadScheduleSnapshot({
+              supabase, departmentId, staffProfileId, ...requested, previous: snapshot,
+              change: reason === "all" ? undefined : reason, signal: current.signal
             });
           } catch {
-            snapshot = { ...emptySnapshot, error: "Schedule could not be loaded. Please try again." };
+            result = { ...emptySnapshot, error: "Schedule could not be loaded. Please try again." };
           }
-          if (!disposed) setLoaded({ scope, snapshot });
+          if (current.signal.aborted) return;
+          snapshot = result;
+          if (reason === "all") checkedAt = Date.now();
+          // A full refresh may have begun on Schedule while a cached personal
+          // or historical view was already available. Fulfil the latest view
+          // even if that read discarded its earlier, now-obsolete cache.
+          if (view.visible && result.activeSchedule && requested !== view) {
+            if (view.personal && staffProfileId && !result.personalEntries) pending = merge(pending, "personal");
+            if (view.includeHistory && needsHistory(result, view.historyStart)) pending = merge(pending, "history");
+          }
+          setLoaded({ scope, snapshot });
         }
-      })().finally(() => { inFlight = null; });
+      })().finally(() => { if (current === controller) inFlight = null; });
       return inFlight;
     };
-    refreshRef.current = run;
+    refreshRef.current = (kind) => {
+      // A realtime echo already received before a successful mutation's
+      // reconciliation is covered by the same read. Later edits must trail it.
+      const reason = merge(event, kind ?? "all");
+      event = undefined;
+      clearTimeout(refreshTimer);
+      return run(reason === "all" ? undefined : reason);
+    };
 
-    // Focus and visibility events often arrive together. Do not queue another
-    // read just because a timer/focus event fired while data was already loading.
-    const scheduleRefresh = (changed: boolean) => {
-      if (document.visibilityState === "hidden") return;
-      changedWhileWaiting ||= changed;
+    const updateView = (next: View) => {
+      const old = view;
+      view = next;
+      if (!next.visible) return;
+      const historyChanged = next.includeHistory &&
+        (!old.includeHistory || next.historyStart !== old.historyStart);
+      if (inFlight && !snapshot && historyChanged) {
+        controller.abort();
+        controller = new AbortController();
+        inFlight = null;
+        pending = undefined;
+      }
+      if (!old.visible && (!snapshot || event || Date.now() - checkedAt >= 60_000)) {
+        const missed = event;
+        event = undefined;
+        if (!inFlight || missed || next.personal || historyChanged) void run();
+      } else if (historyChanged && (!snapshot || needsHistory(snapshot, next.historyStart))) {
+        void run("history");
+      } else if (next.personal && !old.personal && !snapshot?.personalEntries) {
+        void run("personal");
+      }
+    };
+    viewRef.current = updateView;
+
+    const scheduleRefresh = (kind?: Pending) => {
+      if (kind) event = merge(event, kind);
+      if (document.visibilityState === "hidden" || !view.visible) return;
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
-        const needsRefresh = changedWhileWaiting || !inFlight;
-        changedWhileWaiting = false;
-        if (document.visibilityState !== "hidden" && needsRefresh) void run();
+        if (document.visibilityState === "hidden" || !view.visible) return;
+        const reason = event;
+        event = undefined;
+        if (reason || !inFlight) void run(reason === "all" ? undefined : reason);
       }, 250);
     };
-    const refreshOnReturn = () => scheduleRefresh(false);
-    const refreshOnChange = () => scheduleRefresh(true);
-    const initialTimer = setTimeout(() => { void run(); }, 0);
-    const interval = setInterval(refreshOnReturn, 60_000);
-    // Removal is asynchronous; a new scope must not reuse a closing channel.
+    const onReturn = () => {
+      if (view.visible && document.visibilityState !== "hidden" && (!inFlight || event)) scheduleRefresh("all");
+    };
+    const interval = setInterval(onReturn, 60_000);
     let channel = supabase.channel(`schedule-coordination-${departmentId}-${++subscriptionId}`);
-    for (const table of [
-      "departments", "schedule_versions", "schedule_entries", "shift_shortages",
-      "user_schedule_overrides", "shift_requests", "shift_request_offers", "coworker_titles", "staff_profiles"
-    ]) {
+    for (const [table, change] of Object.entries(changeByTable)) {
       channel = channel.on("postgres_changes", {
         event: "*", schema: "public", table,
         filter: `${table === "departments" ? "id" : "department_id"}=eq.${departmentId}`
-      }, refreshOnChange);
+      }, () => scheduleRefresh(change));
     }
-    channel.subscribe();
-    document.addEventListener("visibilitychange", refreshOnReturn);
-    window.addEventListener("focus", refreshOnReturn);
+    let subscribed = false;
+    channel.subscribe(status => {
+      if (disposed || status !== "SUBSCRIBED") return;
+      if (subscribed) scheduleRefresh("all");
+      subscribed = true;
+    });
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
 
     return () => {
       disposed = true;
       controller.abort();
       refreshRef.current = async () => {};
-      clearTimeout(initialTimer);
+      viewRef.current = () => {};
       clearTimeout(refreshTimer);
       clearInterval(interval);
-      document.removeEventListener("visibilitychange", refreshOnReturn);
-      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
       void supabase.removeChannel(channel);
     };
-  }, [departmentId, staffProfileId, includeHistory, developmentFallback, scope]);
+  }, [departmentId, staffProfileId, developmentFallback, scope]);
 
-  // Never display a recent-only response as complete history, or reuse another
-  // account's data while the effect for the new scope is starting.
+  useEffect(() => {
+    viewRef.current({ includeHistory, historyStart, personal, visible });
+  }, [includeHistory, historyStart, personal, visible, scope]);
+
   const snapshot = loaded?.scope === scope ? loaded.snapshot : emptySnapshot;
+  const ownSchedule = useMemo(() => {
+    const base = snapshot.activeSchedule;
+    if (!personal || !base || !snapshot.personalEntries) return null;
+    const own = adaptActiveSchedule(base.version, snapshot.personalEntries, base.shortages, base.overrides,
+      base.requests, base.offers, snapshot.coworkerTitles);
+    own.sentShortageIds = base.sentShortageIds;
+    own.inactiveRevisions = base.inactiveRevisions;
+    return own;
+  }, [personal, snapshot]);
+
   return {
-    state: { ...snapshot, loading: !developmentFallback && loaded?.scope !== scope },
+    state: {
+      ...snapshot,
+      loading: !developmentFallback && loaded?.scope !== scope,
+      historyLoading: includeHistory && !!snapshot.activeSchedule && needsHistory(snapshot, historyStart),
+      personalLoading: personal && !developmentFallback && !!staffProfileId && !!snapshot.activeSchedule && !ownSchedule,
+      ownSchedule
+    },
     refresh
   };
 }

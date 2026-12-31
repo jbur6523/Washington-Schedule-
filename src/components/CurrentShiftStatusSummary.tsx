@@ -1,23 +1,23 @@
 "use client";
 
-import { rtsOnShift } from "@/lib/shift-status/utils";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
-import type { ShiftStatusUpdate } from "@/lib/shift-status/types";
-import { fetchShiftStatusUpdates } from "@/lib/shift-status/client-queries";
+import { fetchEmployeeShiftStatus, type EmployeeShiftStatus } from "@/lib/shift-status/employee-summary";
+import { reportingWindowForInstant } from "@/lib/shift-status/reporting-window";
 import { useOfficialVentCount } from "@/lib/shift-status/use-official-vent-count";
 import {
   formatShiftStatusNumber,
   formatShiftStatusTime,
   getStaffingStatus,
-  resolveCurrentShiftStatus,
+  currentShiftStatusWindow,
+  rtsOnShift,
   staffingStatusLabel,
   updatedByName
 } from "@/lib/shift-status/utils";
 
-function titleStatus(update: ShiftStatusUpdate | null) {
+function titleStatus(update: EmployeeShiftStatus | null) {
   if (!update) {
     return "No Update";
   }
@@ -66,73 +66,80 @@ export function CurrentShiftStatusSummary({
   authContext: AuthenticatedUserContext;
   timezone: string;
 }) {
-  const [nowTick, setNowTick] = useState(() => Date.now());
-  const [updates, setUpdates] = useState<ShiftStatusUpdate[]>([]);
-  const [error, setError] = useState("");
+  return (
+    <DepartmentShiftStatus
+      key={JSON.stringify([authContext.authUserId, authContext.staffProfileId, authContext.departmentId, authContext.role, timezone])}
+      departmentId={authContext.departmentId}
+      timezone={timezone}
+    />
+  );
+}
+
+function DepartmentShiftStatus({ departmentId, timezone }: { departmentId: string; timezone: string }) {
+  // Undefined means the active window has not loaded yet, null means it has no record.
+  const [latest, setLatest] = useState<EmployeeShiftStatus | null>();
+  const [error, setError] = useState(false);
   const { update: officialVent, error: officialVentError } = useOfficialVentCount(
-    authContext.departmentId
+    departmentId, { pauseWhenHidden: true }
   );
 
-  const loadStatus = useCallback(async () => {
-    const supabase = createClient();
-    const { data, error: loadError } = await fetchShiftStatusUpdates(
-      supabase,
-      authContext.departmentId,
-      30
-    );
-
-    if (loadError) {
-      if (process.env.NODE_ENV !== "production") {
-        console.error("Staff current shift status load failed", loadError);
-      }
-      setError("Shift status unavailable.");
-      setUpdates([]);
-      return;
-    }
-
-    setUpdates(data);
-    setError("");
-  }, [authContext.departmentId]);
-
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadStatus();
-    }, 0);
-    const interval = window.setInterval(() => {
-      setNowTick(Date.now());
-      void loadStatus();
-    }, 60 * 1000);
     const supabase = createClient();
+    let request: AbortController | undefined;
+    let windowEnds = 0;
+    let timer: number;
+    let disposed = false;
+
+    const refresh = async () => {
+      if (disposed) return;
+      window.clearTimeout(timer);
+      request?.abort();
+      if (document.visibilityState === "hidden") return;
+      const now = new Date();
+      if (now.getTime() >= windowEnds) {
+        // Follow the department's reporting rollover even on a DST transition.
+        windowEnds = Date.parse(reportingWindowForInstant(now, timezone).endsAt);
+        setLatest(undefined);
+        setError(false);
+      }
+      timer = window.setTimeout(refresh, Math.min(60_000, windowEnds - now.getTime()));
+      request = new AbortController();
+      const { signal } = request;
+      const selection = currentShiftStatusWindow(timezone, now);
+      try {
+        const result = await fetchEmployeeShiftStatus(supabase, departmentId, selection, signal);
+        if (signal.aborted || Date.now() >= windowEnds) return;
+        setLatest(result.data);
+        setError(Boolean(result.error));
+      } catch {
+        if (!signal.aborted) setError(true);
+      }
+    };
+
+    timer = window.setTimeout(refresh, 0);
+    document.addEventListener("visibilitychange", refresh);
     const channel = supabase
-      .channel(`staff-shift-status-${authContext.departmentId}`)
+      .channel(`staff-shift-status-${departmentId}-${crypto.randomUUID()}`)
       .on(
         "postgres_changes",
         {
           event: "*",
           schema: "public",
           table: "shift_status_updates",
-          filter: `department_id=eq.${authContext.departmentId}`
+          filter: `department_id=eq.${departmentId}`
         },
-        () => {
-          setNowTick(Date.now());
-          void loadStatus();
-        }
+        refresh
       )
       .subscribe();
 
     return () => {
+      disposed = true;
       window.clearTimeout(timer);
-      window.clearInterval(interval);
+      request?.abort();
+      document.removeEventListener("visibilitychange", refresh);
       void supabase.removeChannel(channel);
     };
-  }, [authContext.departmentId, loadStatus]);
-
-  const { latest } = useMemo(
-    () => resolveCurrentShiftStatus(updates, timezone, new Date(nowTick)),
-    [nowTick, timezone, updates]
-  );
-  const statusLabel = titleStatus(latest);
-  const statusClass = titleStatusClass(statusLabel);
+  }, [departmentId, timezone]);
 
   if (error || officialVentError) {
     return (
@@ -145,6 +152,16 @@ export function CurrentShiftStatusSummary({
     );
   }
 
+  if (latest === undefined) {
+    return (
+      <div className="mt-2.5 border-t border-violet-100 pt-2.5" aria-busy="true">
+        <p className="text-center text-xs font-black uppercase tracking-normal text-cyan-700">Current Shift Status</p>
+      </div>
+    );
+  }
+
+  const statusLabel = titleStatus(latest);
+  const statusClass = titleStatusClass(statusLabel);
   return (
     <div className="mt-2.5 border-t border-violet-100 pt-2.5">
       <div className="flex flex-wrap items-center justify-center gap-1.5 text-center">

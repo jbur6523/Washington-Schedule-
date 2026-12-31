@@ -188,6 +188,8 @@ export type ActiveSchedule = {
   overrides: UserScheduleOverrideRow[];
   requests: ShiftRequestRow[];
   offers: ShiftRequestOfferRow[];
+  sentShortageIds?: string[];
+  inactiveRevisions?: Record<string, string>;
   shortages: ShiftShortageRow[];
   days: ScheduleDay[];
   shiftPosts: ShiftPost[];
@@ -220,14 +222,17 @@ export function shiftCategoryForType(shiftType: string): "day" | "night" {
   return shiftType === "night_shift" ? "night" : "day";
 }
 
+const weekdayFormat = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
+const shortDateFormat = new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", timeZone: "UTC" });
+
 export function dayNameFromDate(dateValue: string) {
   const date = new Date(`${dateValue}T12:00:00Z`);
-  return new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" }).format(date);
+  return weekdayFormat.format(date);
 }
 
 export function compactDateLabel(dateValue: string) {
   const date = new Date(`${dateValue}T12:00:00Z`);
-  return new Intl.DateTimeFormat("en-US", { month: "numeric", day: "numeric", timeZone: "UTC" }).format(date);
+  return shortDateFormat.format(date);
 }
 
 function formatTimeValue(value: string) {
@@ -347,10 +352,10 @@ export function adaptActiveSchedule(
 ): ActiveSchedule {
   entries = entries.map(withLeadShiftHours);
   const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
-  function resolveEntry<T extends { id: string }>(value?: T | T[] | null): T | T[] | null | undefined {
+  function resolveEntry<T extends Pick<ScheduleEntryRow, "id" | "shift_type" | "shift_start" | "shift_end">>(value?: T | T[] | null): T | T[] | null | undefined {
     const resolve = (entry: T): T => {
       const scheduled = entriesById.get(entry.id);
-      return scheduled ? { ...entry, shift_start: scheduled.shift_start, shift_end: scheduled.shift_end } : entry;
+      return scheduled ? { ...entry, shift_start: scheduled.shift_start, shift_end: scheduled.shift_end } : withLeadShiftHours(entry);
     };
     if (Array.isArray(value)) return value.map(resolve);
     return value ? resolve(value) : value;
@@ -467,6 +472,13 @@ export function adaptActiveSchedule(
     .filter((shortage) => !shortage.status || shortage.status === "active")
     .map(shortageToPost);
   const shiftPosts = [...requestPosts, ...shortagePosts];
+  const postsByDate = new Map<string, ShiftPost[]>();
+  for (const post of shiftPosts) {
+    if (!post.shiftDate) continue;
+    const group = postsByDate.get(post.shiftDate) ?? [];
+    group.push(post);
+    postsByDate.set(post.shiftDate, group);
+  }
   const days = allDates.map((dateValue) => {
     const dayEntries = entriesByDate.get(dateValue) ?? [];
     const dayName = dayNameFromDate(dateValue);
@@ -483,7 +495,7 @@ export function adaptActiveSchedule(
         .filter((entry) => entry.entry_status === "available")
         .map((entry) => entryToScheduleEntry(entry, coworkerTitlesByStaffProfileId)),
       coverageRequests: [],
-      shiftPosts: shiftPosts.filter((post) => post.day === `${dayName} ${dateLabel}`)
+      shiftPosts: postsByDate.get(dateValue) ?? []
     } satisfies ScheduleDay;
   });
 

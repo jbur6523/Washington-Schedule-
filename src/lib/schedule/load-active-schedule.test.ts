@@ -35,7 +35,14 @@ function database(entries: ScheduleEntryRow[]) {
       const table = url.pathname.split("/").at(-1)!;
       if (failures.has(table)) return new Response(JSON.stringify({ message: "Access denied" }), { status: 403 });
       let rows = [...(tables[table] ?? [])];
+      if (table === "departments") {
+        rows = rows.map(row => ({
+          ...row, version: tables.schedule_versions.find(version => version.id === row.active_schedule_version_id) ?? null
+        }));
+      }
       url.searchParams.forEach((filter, key) => {
+        if (filter.startsWith("lt.")) rows = rows.filter(row => String(row[key]) < filter.slice(3));
+        if (filter.startsWith("neq.")) rows = rows.filter(row => String(row[key]) !== filter.slice(4));
         if (filter.startsWith("eq.")) rows = rows.filter(row => String(row[key]) === filter.slice(3));
         if (filter.startsWith("gte.")) rows = rows.filter(row => String(row[key]) >= filter.slice(4));
         if (filter.startsWith("in.(")) rows = rows.filter(row => filter.slice(4, -1).split(",").includes(String(row[key])));
@@ -54,9 +61,9 @@ function database(entries: ScheduleEntryRow[]) {
       return new Response(JSON.stringify(rows.slice(offset, offset + limit)), { status: 200, headers: { "Content-Type": "application/json" } });
     } }
   });
-  const load = (includeHistory = false) => loadScheduleSnapshot({
+  const load = (includeHistory = false, options: Partial<Parameters<typeof loadScheduleSnapshot>[0]> = {}) => loadScheduleSnapshot({
     supabase, departmentId: "department", staffProfileId: "staff", includeHistory,
-    signal: new AbortController().signal, now: new Date("2026-10-28T08:00:00Z")
+    signal: new AbortController().signal, now: new Date("2026-10-28T08:00:00Z"), ...options
   });
   return { supabase, tables, calls, failures, load };
 }
@@ -138,5 +145,91 @@ describe("schedule date window", () => {
     const result = await fetchScheduleEntries(db.supabase, "version", "2026-10-27", controller.signal);
     expect(result.error).not.toBeNull();
     expect(db.calls).toHaveLength(0);
+  });
+});
+
+describe("employee snapshot reuse", () => {
+  it("keeps history out of the personal read and requests only the actor's shifts and offer feeds", async () => {
+    const others = Array.from({ length: 3072 }, (_, i) =>
+      entry("old-" + i, "2026-05-10", { staff_profile_id: "other" }));
+    const db = database([...others, entry("own-old", "2026-05-10"), entry("today", "2026-10-28")]);
+    const previous = await db.load();
+    expect(db.calls).toHaveLength(6);
+    expect(db.calls[0].searchParams.get("select")).toContain("version:schedule_versions!");
+    expect(db.calls.some(url => url.pathname.endsWith("_offers"))).toBe(false);
+    db.calls.length = 0;
+    const own = await db.load(false, { previous, personal: true, change: "personal" });
+    expect(own.error).toBe("");
+    expect(own.activeSchedule?.entries.map(row => row.id)).toEqual(["today"]);
+    expect(own.personalEntries?.map(row => row.id)).toEqual(["own-old", "today"]);
+    expect(db.calls.filter(url => url.pathname.endsWith("/schedule_entries"))
+      .map(url => url.searchParams.get("staff_profile_id"))).toEqual(["eq.staff"]);
+    const offers = db.calls.filter(url => url.pathname.endsWith("/shift_request_offers"));
+    expect(offers).toHaveLength(2);
+    expect(offers[0].searchParams.get("offered_by_staff_profile_id")).toBe("eq.staff");
+    expect(offers[0].searchParams.get("status")).toBe("in.(offered,accepted,declined)");
+    expect(offers[1].searchParams.get("shift_requests.staff_profile_id")).toBe("eq.staff");
+    expect(offers[1].searchParams.get("select")).toContain("shift_requests!inner");
+    expect(offers[1].searchParams.get("status")).toBe("eq.offered");
+    expect(db.calls).toHaveLength(6);
+    db.calls.length = 0;
+    const refreshed = await db.load(false, { previous: own, personal: true, change: "requests" });
+    expect(refreshed.personalEntries).toBe(own.personalEntries);
+    expect(db.calls.some(url => url.pathname.endsWith("/schedule_entries"))).toBe(false);
+  });
+
+  it("backfills only the missing half-open interval and retains the range across targeted refreshes", async () => {
+    const db = database([entry("earliest", "2026-09-30"), entry("a", "2026-10-14"),
+      entry("b", "2026-10-14"), entry("overnight", "2026-10-27"), entry("today", "2026-10-28")]);
+    const recent = await db.load();
+    db.calls.length = 0;
+    const first = await db.load(true, { historyStart: "2026-10-14", change: "history", previous: recent });
+    expect(first.hasEarlier).toBe(true);
+    expect(first.activeSchedule?.entries.map(row => row.id)).toEqual(["a", "b", "overnight", "today"]);
+    const reads = db.calls.filter(url => url.pathname.endsWith("/schedule_entries"));
+    expect(reads[0].searchParams.getAll("shift_date")).toEqual(["gte.2026-10-14", "lt.2026-10-27"]);
+    expect(reads[1].searchParams.get("select")).toBe("shift_date");
+    expect(db.calls.filter(url => url.pathname.endsWith("/departments"))).toHaveLength(2);
+    db.calls.length = 0;
+    const updated = await db.load(false, { previous: first, change: "titles" });
+    expect(updated.windowStart).toBe("2026-10-14");
+    expect(db.calls.map(url => url.pathname.split("/").at(-1))).toEqual(["departments", "coworker_titles"]);
+    const second = await db.load(true, { historyStart: "2026-09-30", change: "history", previous: updated });
+    expect(second.hasEarlier).toBe(false);
+    expect(second.activeSchedule?.entries.map(row => row.id)).toEqual(["earliest", "a", "b", "overnight", "today"]);
+  });
+
+  it("does not mix published versions, keep inaccessible data or reuse a local day across midnight", async () => {
+    const db = database([entry("old", "2026-10-27"), entry("new", "2026-10-29", { schedule_version_id: "next" })]);
+    const previous = await db.load(false, { personal: true });
+    const tomorrow = await db.load(false, { previous, change: "titles", now: new Date("2026-10-29T19:00:00Z") });
+    expect(tomorrow.recentStart).toBe("2026-10-28");
+    expect(tomorrow.personalEntries).toBeUndefined();
+    db.tables.departments[0].active_schedule_version_id = "next";
+    expect((await db.load(false, { previous, change: "titles" })).activeSchedule).toBeNull();
+    db.tables.schedule_versions.push({ id: "next", department_id: "department", status: "draft" });
+    expect((await db.load(false, { previous, change: "titles" })).activeSchedule).toBeNull();
+    db.tables.schedule_versions[1].status = "published";
+    const changed = await db.load(false, { previous, personal: true, change: "titles" });
+    expect(changed.activeSchedule?.entries.map(row => row.id)).toEqual(["new"]);
+    expect(changed.personalEntries?.map(row => row.id)).toEqual(["new"]);
+    db.failures.add("departments");
+    expect((await db.load(false, { previous: changed, change: "titles" })).activeSchedule).toBeNull();
+  });
+
+  it("keeps exact own inactive revisions and applies lead hours to requests outside the current range", async () => {
+    const db = database([entry("today", "2026-10-28")]);
+    const rev = "2026-10-28T22:11:16.123456Z";
+    const base = { department_id: "department", staff_profile_id: "staff", updated_at: rev, status: "cancelled" };
+    db.tables.shift_requests = [
+      { ...base, id: "inactive" }, { ...base, id: "not-mine", staff_profile_id: "other" },
+      { ...base, id: "changed", status: "active", schedule_entry_id: "lead", request_type: "switch_requested",
+        schedule_entries: entry("lead", "2026-10-01", { is_shift_lead: true }) }
+    ];
+    const previous = await db.load();
+    db.tables.shift_requests[2].status = "cancelled";
+    const own = await db.load(false, { previous, personal: true, change: "personal" });
+    expect(own.activeSchedule?.inactiveRevisions).toEqual({ inactive: rev });
+    expect(own.activeSchedule?.requests[0].schedule_entries).toMatchObject({ shift_start: "05:30", shift_end: "18:00" });
   });
 });

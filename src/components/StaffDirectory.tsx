@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Mail, Phone, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -9,7 +9,6 @@ import {
   coworkerTitleDetails,
   coworkerTitleDisplayFromRecord,
   coworkerTitleValues,
-  customCoworkerTitleDisplay,
   isCoworkerTitle,
   maxCustomCoworkerIconLength,
   maxCustomCoworkerTitleLength,
@@ -18,46 +17,10 @@ import {
   type CoworkerTitleDisplay
 } from "@/lib/coworker-titles";
 
-type EmploymentType = "full_time" | "per_diem";
-type HomeAssignment = "day_shift" | "night_shift" | "pft" | "pulmonary_rehab" | "rt_aide" | "flexible";
-type OperationsRole = "none" | "aide" | "command_center" | "director" | "leadership" | "icu_command_center";
-type PreferredContactMethod = "phone" | "email" | "app";
-type DirectoryFilter =
-  | "all"
-  | "full_time"
-  | "per_diem"
-  | "day_shift"
-  | "night_shift"
-  | "pft"
-  | "pulmonary_rehab"
-  | "rt_aide"
-  | "flexible"
-  | "active"
-  | "inactive";
-
-type StaffProfile = {
-  id: string;
-  department_id: string;
-  display_name: string;
-  employment_type: EmploymentType;
-  home_assignment: HomeAssignment;
-  operations_role: OperationsRole;
-  phone_number: string | null;
-  email: string | null;
-  preferred_contact_method: PreferredContactMethod | null;
-  is_active: boolean;
-  account_claimed_at: string | null;
-};
-
-type CoworkerTitleRow = {
-  id: string;
-  target_staff_profile_id: string;
-  title: CoworkerTitle | null;
-  title_key: CoworkerTitle | string | null;
-  custom_title: string | null;
-  custom_icon: string | null;
-  is_custom: boolean;
-};
+import {
+  type DirectoryFilter, type DirectoryData, type StaffProfile, type EmploymentType,
+  type HomeAssignment, type PreferredContactMethod
+} from "@/lib/schedule/use-staff-directory";
 
 type CustomTitleDraft = {
   key: string;
@@ -68,6 +31,7 @@ type CustomTitleDraft = {
 type StaffDirectoryProps = {
   authContext: AuthenticatedUserContext;
   developmentFallback?: boolean;
+  directory: DirectoryData;
 };
 
 const directoryFilters: Array<{ id: DirectoryFilter; label: string }> = [
@@ -109,7 +73,8 @@ function formatPhoneHref(phoneNumber: string) {
   return dialable ? `tel:${dialable}` : undefined;
 }
 
-function DirectoryCard({
+const noTitles: CoworkerTitleDisplay[] = [];
+const DirectoryCard = memo(function DirectoryCard({
   profile,
   assignedTitles,
   onOpenTitles
@@ -198,7 +163,7 @@ function DirectoryCard({
       )}
     </article>
   );
-}
+});
 
 function CoworkerTitleSheet({
   profile,
@@ -463,14 +428,20 @@ function CoworkerTitleSheet({
   );
 }
 
-export function StaffDirectory({ authContext, developmentFallback }: StaffDirectoryProps) {
-  const [profiles, setProfiles] = useState<StaffProfile[]>([]);
-  const [loading, setLoading] = useState(!developmentFallback);
+export function StaffDirectory({ authContext, developmentFallback, directory }: StaffDirectoryProps) {
+  const { profiles, loading, error: loadError, directoryFilter, setDirectoryFilter, titles, refreshTitles, limit, setLimit } = directory;
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [directoryFilter, setDirectoryFilter] = useState<DirectoryFilter>("all");
-  const [coworkerTitles, setCoworkerTitles] = useState<Record<string, CoworkerTitleDisplay[]>>({});
-  const [titleProfile, setTitleProfile] = useState<StaffProfile | null>(null);
+  const coworkerTitles = useMemo(() => {
+    const result: Record<string, CoworkerTitleDisplay[]> = {};
+    for (const row of titles ?? []) {
+      const title = coworkerTitleDisplayFromRecord(row);
+      if (title) (result[row.target_staff_profile_id] ??= []).push(title);
+    }
+    return result;
+  }, [titles]);
+  const [titleProfileId, setTitleProfileId] = useState<string | null>(null);
+  const titleProfile = titleProfileId ? profiles.find(profile => profile.id === titleProfileId) : undefined;
   const [titleDraft, setTitleDraft] = useState<CoworkerTitle[]>([]);
   const [customTitleDraft, setCustomTitleDraft] = useState<CustomTitleDraft[]>([]);
   const [customTitleText, setCustomTitleText] = useState("");
@@ -478,89 +449,6 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
   const [customTitleError, setCustomTitleError] = useState("");
   const [titleSaving, setTitleSaving] = useState(false);
   const canEdit = authContext.role === "admin" && !developmentFallback;
-
-  const loadProfiles = useCallback(async () => {
-    if (developmentFallback) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError("");
-
-    const supabase = createClient();
-    const { data, error: loadError } = await supabase
-      .from("staff_profiles")
-      .select("id, department_id, display_name, employment_type, home_assignment, operations_role, phone_number, email, preferred_contact_method, is_active, account_claimed_at")
-      .eq("department_id", authContext.departmentId)
-      .order("display_name", { ascending: true });
-
-    if (loadError) {
-      setError("Unable to load Staff Directory.");
-      setProfiles([]);
-    } else {
-      setProfiles(
-        ((data ?? []) as unknown as StaffProfile[]).map((profile) =>
-          profile.account_claimed_at
-            ? profile
-            : {
-                ...profile,
-                phone_number: null,
-                email: null,
-                preferred_contact_method: null
-              }
-        )
-      );
-    }
-
-    if (!loadError && authContext.staffProfileId) {
-      const { data: titleData, error: titleError } = await supabase
-        .from("coworker_titles")
-        .select("id, target_staff_profile_id, title, title_key, custom_title, custom_icon, is_custom")
-        .eq("department_id", authContext.departmentId)
-        .eq("owner_staff_profile_id", authContext.staffProfileId);
-
-      if (titleError) {
-        setError("Staff Directory loaded, but coworker titles could not be loaded.");
-        setCoworkerTitles({});
-      } else {
-        const nextTitles: Record<string, CoworkerTitleDisplay[]> = {};
-        ((titleData ?? []) as CoworkerTitleRow[]).forEach((row) => {
-          const displayTitle = coworkerTitleDisplayFromRecord(row);
-
-          if (!displayTitle) {
-            return;
-          }
-
-          nextTitles[row.target_staff_profile_id] = [
-            ...(nextTitles[row.target_staff_profile_id] ?? []),
-            displayTitle
-          ];
-        });
-        setCoworkerTitles(nextTitles);
-      }
-    } else if (!authContext.staffProfileId) {
-      setCoworkerTitles({});
-    }
-
-    setLoading(false);
-  }, [authContext.departmentId, authContext.staffProfileId, developmentFallback]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadProfiles();
-    }, 0);
-    const handleContactUpdated = () => {
-      void loadProfiles();
-    };
-
-    window.addEventListener("washington-schedule:contact-updated", handleContactUpdated);
-
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("washington-schedule:contact-updated", handleContactUpdated);
-    };
-  }, [loadProfiles]);
 
   const filterDirectoryProfiles = useCallback((profile: StaffProfile, selectedFilter: DirectoryFilter) => {
     if (selectedFilter === "all") {
@@ -582,7 +470,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
     return profiles.filter((profile) => filterDirectoryProfiles(profile, directoryFilter));
   }, [profiles, directoryFilter, filterDirectoryProfiles]);
 
-  const openTitlePanel = (profile: StaffProfile) => {
+  const openTitlePanel = useCallback((profile: StaffProfile) => {
     if (!authContext.staffProfileId) {
       setError("Your account is not linked to a staff profile yet.");
       return;
@@ -593,7 +481,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
       return;
     }
 
-    setTitleProfile(profile);
+    setTitleProfileId(profile.id);
     setTitleDraft(
       (coworkerTitles[profile.id] ?? [])
         .map((title) => title.titleKey)
@@ -613,7 +501,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
     setCustomTitleError("");
     setSuccess("");
     setError("");
-  };
+  }, [authContext.staffProfileId, coworkerTitles]);
 
   const toggleDraftTitle = (title: CoworkerTitle) => {
     setTitleDraft((current) =>
@@ -624,7 +512,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
   };
 
   const closeTitleSheet = useCallback(() => {
-    setTitleProfile(null);
+    setTitleProfileId(null);
     setTitleDraft([]);
     setCustomTitleDraft([]);
     setCustomTitleText("");
@@ -742,23 +630,14 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
       if (insertError) {
         setTitleSaving(false);
         setError("Unable to save coworker titles.");
+        await refreshTitles();
         return;
       }
     }
 
-    const savedTitles = [
-      ...titleDraft.map((title) => coworkerTitleDisplayFromRecord({ title_key: title, is_custom: false })),
-      ...customTitleDraft.map((customTitle) =>
-        customCoworkerTitleDisplay(customTitle.title.trim(), customTitle.icon.trim(), customTitle.key)
-      )
-    ].filter((title): title is CoworkerTitleDisplay => Boolean(title));
-
-    setCoworkerTitles((current) => ({
-      ...current,
-      [titleProfile.id]: savedTitles
-    }));
+    await refreshTitles();
     setTitleSaving(false);
-    setTitleProfile(null);
+    setTitleProfileId(null);
     setTitleDraft([]);
     setCustomTitleDraft([]);
     setCustomTitleText("");
@@ -812,7 +691,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
             <button
               key={option.id}
               type="button"
-              onClick={() => setDirectoryFilter(option.id)}
+              onClick={() => { setDirectoryFilter(option.id); setLimit(100); }}
               className={`shrink-0 rounded-full border px-3 py-2 text-xs font-extrabold ${
                 directoryFilter === option.id
                   ? "border-cyan-200 bg-cyan-50 text-cyan-700"
@@ -825,9 +704,9 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
         </div>
       </section>
 
-      {error && (
+      {(error || loadError) && (
         <p className="rounded-2xl border border-rose-100 bg-rose-50 px-3 py-2 text-sm font-bold text-rose-700">
-          {error}
+          {error || loadError}
         </p>
       )}
       {success && (
@@ -839,7 +718,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
         </p>
       )}
 
-      {titleProfile && (
+      {titleProfile && titles && (
         <CoworkerTitleSheet
           profile={titleProfile}
           draftTitles={titleDraft}
@@ -870,7 +749,7 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
         </section>
       )}
 
-      {!loading && profiles.length === 0 && (
+      {!loading && !loadError && profiles.length === 0 && (
         <section className="rounded-3xl border border-white bg-white/95 p-4 shadow-soft">
           <p className="text-sm font-bold text-slate-500">No staff profiles have been added yet.</p>
         </section>
@@ -883,18 +762,24 @@ export function StaffDirectory({ authContext, developmentFallback }: StaffDirect
       )}
 
       <div className="grid gap-3">
-        {filteredProfiles.map((profile) => (
+        {filteredProfiles.slice(0, limit).map((profile) => (
           <DirectoryCard
             key={profile.id}
             profile={profile}
-            assignedTitles={coworkerTitles[profile.id] ?? []}
+            assignedTitles={coworkerTitles[profile.id] ?? noTitles}
             onOpenTitles={
-              authContext.staffProfileId && authContext.staffProfileId !== profile.id
+              titles && authContext.staffProfileId && authContext.staffProfileId !== profile.id
                 ? openTitlePanel
                 : undefined
             }
           />
         ))}
+        {filteredProfiles.length > limit && (
+          <button type="button" onClick={() => setLimit(value => value + 100)}
+            className="min-h-11 rounded-2xl bg-cyan-50 font-bold text-cyan-800">
+            Show more staff ({limit} of {filteredProfiles.length})
+          </button>
+        )}
       </div>
     </div>
   );
