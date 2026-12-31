@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { AuthVerificationNotice } from "@/components/AuthVerificationNotice";
 import { CommandShortShiftAlertClient } from "@/components/CommandShortShiftAlertClient";
-import { canManageShiftStatus } from "@/lib/auth/access";
+import { canPostShortShift } from "@/lib/auth/access";
 import { getAuthenticatedUserContext } from "@/lib/auth/current-user";
 import { createClient } from "@/lib/supabase/server";
 import { prominentBackActionClass } from "@/lib/ui/action-styles";
@@ -40,7 +40,7 @@ export default async function CommandCenterShortShiftAlertPage() {
     return <AuthVerificationNotice message={auth.message} />;
   }
 
-  if (auth.status !== "authenticated" || !canManageShiftStatus(auth.context)) {
+  if (auth.status !== "authenticated" || !canPostShortShift(auth.context)) {
     return <AccessDenied />;
   }
 

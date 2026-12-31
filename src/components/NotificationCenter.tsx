@@ -50,7 +50,7 @@ function formatCreatedAt(value: string) {
 
 function tabForNotification(notification: NotificationEvent): TabId {
   if (notification.event_type === "short_shift" || notification.related_entity_type === "shift_shortage") {
-    return "shift-board";
+    return "shift-alerts";
   }
 
   if (

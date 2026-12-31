@@ -7,7 +7,7 @@ import {
   type UserScheduleOverrideRow, type ShiftRequestRow, type ShiftRequestOfferRow
 } from "./supabase-schedule";
 
-export type ScheduleChange = "requests" | "offers" | "overrides" | "shortages" | "titles" | "personal" | "history";
+export type ScheduleChange = "requests" | "offers" | "overrides" | "shortages" | "titles" | "personal" | "alerts" | "history";
 export type ScheduleSnapshot = {
   activeSchedule: ActiveSchedule | null;
   timezone: string;
@@ -83,7 +83,7 @@ function cached<T>(data: T[]) {
 
 export async function loadScheduleSnapshot({
   supabase, departmentId, staffProfileId, includeHistory, signal, now = new Date(),
-  previous, change, personal = false, historyStart
+  previous, change, personal = false, alerts = false, historyStart
 }: {
   supabase: SupabaseClient;
   departmentId: string;
@@ -94,6 +94,7 @@ export async function loadScheduleSnapshot({
   previous?: ScheduleSnapshot;
   change?: ScheduleChange;
   personal?: boolean;
+  alerts?: boolean;
   historyStart?: string;
 }): Promise<ScheduleSnapshot> {
   const { data: department, error: departmentError } = await supabase.from("departments")
@@ -122,6 +123,10 @@ export async function loadScheduleSnapshot({
   const needPersonal = Boolean(staffProfileId && (personal || (reusable && previous?.personalEntries)));
   const readOffers = needPersonal && (!reusable || !previous?.personalEntries ||
     change === "offers" || change === "requests" || change === "overrides" || change === "shortages");
+  // Alerts need the employee's Short Shift responses, not their personal
+  // schedule, request revisions or switch offers.
+  const readCoverage = readOffers || (alerts && !reusable?.sentShortageIds) ||
+    (Boolean(reusable?.sentShortageIds) && (change === "offers" || change === "shortages"));
   const earlier = reusable && previous?.windowStart && (!windowStart || windowStart < previous.windowStart)
     ? previous.windowStart : undefined;
 
@@ -150,11 +155,11 @@ export async function loadScheduleSnapshot({
       : cached(previous?.personalEntries ?? []),
     readOffers && staffProfileId ? fetchMyOffers(supabase, departmentId, staffProfileId, signal)
       : cached(reusable?.offers ?? []),
-    readOffers && staffProfileId ? fetchAllPages((from, to) => supabase.from("coverage_offers")
+    readCoverage && staffProfileId ? fetchAllPages((from, to) => supabase.from("coverage_offers")
       .select("shift_shortage_id").eq("department_id", departmentId)
       .eq("offered_by_staff_profile_id", staffProfileId).eq("status", "offered")
       .not("shift_shortage_id", "is", null).order("id").range(from, to).abortSignal(signal))
-      : cached((reusable?.sentShortageIds ?? []).map(shift_shortage_id => ({ shift_shortage_id }))),
+      : cached([]),
     readOffers && staffProfileId ? fetchAllPages((from, to) => supabase.from("shift_requests")
       .select("id,updated_at").eq("department_id", departmentId)
       .eq("staff_profile_id", staffProfileId).neq("status", "active").order("id")
@@ -192,7 +197,7 @@ export async function loadScheduleSnapshot({
   const activeIds = new Set(schedule.requests.map(row => row.id));
   schedule.inactiveRevisions = Object.fromEntries((inactive.data ?? [])
     .filter(row => !activeIds.has(row.id)).map(row => [row.id, row.updated_at]));
-  schedule.sentShortageIds = (coverage.data ?? []).map(row => row.shift_shortage_id);
+  schedule.sentShortageIds = readCoverage ? (coverage.data ?? []).map(row => row.shift_shortage_id) : reusable?.sentShortageIds;
   return {
     error: "", timezone, recentStart, windowStart, coworkerTitles,
     hasEarlier: reusable && !earlier ? previous?.hasEarlier :

@@ -37,7 +37,7 @@ const restrictedRouteGuards = [
   ["src/app/command-center/page.tsx", "!canManageShiftStatus(auth.context)"],
   ["src/app/command-center/phone-list/page.tsx", "!canManageShiftStatus(auth.context)"],
   ["src/app/command-center/shift-update/page.tsx", "!canManageShiftStatus(auth.context)"],
-  ["src/app/command-center/short-shift-alert/page.tsx", "!canManageShiftStatus(auth.context)"],
+  ["src/app/command-center/short-shift-alert/page.tsx", "!canPostShortShift(auth.context)"],
   ["src/app/command-center/icu-snapshot/page.tsx", "!canViewIcuCommandCenter(auth.context)"],
   ["src/app/icu-command-center/page.tsx", "!canViewIcuCommandCenter(auth.context)"],
   ["src/app/operations/page.tsx", "!hasOperationsDashboardAccess(auth.context)"],

@@ -1,5 +1,6 @@
 "use client";
 
+import { ShortShiftHours, ShortShiftTypePicker } from "@/components/ShortShiftTypePicker";
 import { withLeadShiftHours } from "@/lib/schedule/lead-shift-hours";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
@@ -54,7 +55,7 @@ type EntryForm = {
 type ShortageForm = {
   id?: string;
   shift_date: string;
-  shift_type: ShiftType;
+  shift_type: ShiftType | "";
   shift_start: string;
   shift_end: string;
   severity: ShiftShortageSeverity;
@@ -94,9 +95,9 @@ const emptyEntryForm: EntryForm = {
 
 const emptyShortageForm: ShortageForm = {
   shift_date: "",
-  shift_type: "day_shift",
-  shift_start: "06:30",
-  shift_end: "19:00",
+  shift_type: "",
+  shift_start: "",
+  shift_end: "",
   severity: "short",
   message: ""
 };
@@ -481,6 +482,11 @@ export function ScheduleVersionsAdmin({ authContext }: ScheduleVersionsAdminProp
 
     if (!selectedVersion || !selectedVersionCanEdit) {
       setError("Only draft or review schedule versions can be edited.");
+      return;
+    }
+
+    if (!shortageForm.shift_type) {
+      setError("Choose Day Shift or Night Shift.");
       return;
     }
 
@@ -1101,45 +1107,24 @@ export function ScheduleVersionsAdmin({ authContext }: ScheduleVersionsAdminProp
                         className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300 disabled:bg-slate-50"
                       />
                     </label>
-                    <label className="block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Shift type</span>
-                      <select
+                    {shortageForm.shift_type && shortageForm.shift_type !== "day_shift" && shortageForm.shift_type !== "night_shift" ? (
+                      <p className="self-center text-sm font-bold text-slate-700">
+                        Existing shift type &middot; {shiftTypeLabels[shortageForm.shift_type]}
+                      </p>
+                    ) : (
+                      <ShortShiftTypePicker
                         value={shortageForm.shift_type}
-                        onChange={(event) =>
-                          setShortageForm(applyStandardShiftTimes(shortageForm, event.target.value as ShiftType))
-                        }
-                        disabled={!selectedVersionCanEdit}
-                        className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300 disabled:bg-slate-50"
-                      >
-                        {Object.entries(shiftTypeLabels).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Start</span>
-                      <input
-                        type="time"
-                        value={shortageForm.shift_start}
-                        onChange={(event) => setShortageForm({ ...shortageForm, shift_start: event.target.value })}
-                        required
-                        disabled={!selectedVersionCanEdit}
-                        className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300 disabled:bg-slate-50"
+                        disabled={!selectedVersionCanEdit || saving}
+                        onChange={shift_type => setShortageForm(current => ({
+                          ...current, shift_type, ...standardTimesForShiftType(shift_type)
+                        }))}
                       />
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">End</span>
-                      <input
-                        type="time"
-                        value={shortageForm.shift_end}
-                        onChange={(event) => setShortageForm({ ...shortageForm, shift_end: event.target.value })}
-                        required
-                        disabled={!selectedVersionCanEdit}
-                        className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300 disabled:bg-slate-50"
-                      />
-                    </label>
+                    )}
+                    {shortageForm.shift_type && (
+                      <div className="sm:col-span-2">
+                        <ShortShiftHours shift_start={shortageForm.shift_start} shift_end={shortageForm.shift_end} />
+                      </div>
+                    )}
                     <label className="block">
                       <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Severity</span>
                       <select
@@ -1174,7 +1159,7 @@ export function ScheduleVersionsAdmin({ authContext }: ScheduleVersionsAdminProp
                     </button>
                     <button
                       type="submit"
-                      disabled={saving || !selectedVersionCanEdit}
+                      disabled={saving || !selectedVersionCanEdit || !shortageForm.shift_type}
                       className="min-h-11 rounded-2xl bg-cyan-700 px-3 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       Save Alert

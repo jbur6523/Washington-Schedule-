@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { ShortShiftHours, ShortShiftTypePicker, type ShortShiftType } from "@/components/ShortShiftTypePicker";
+import { standardTimesForShiftType } from "@/lib/schedule/supabase-schedule";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
@@ -11,19 +13,13 @@ import { prominentBackActionClass } from "@/lib/ui/action-styles";
 
 type ShortShiftForm = {
   shiftDate: string;
-  shiftType: "day_shift" | "night_shift";
+  shiftType: ShortShiftType | "";
   rtsOn: string;
   rtsRequired: string;
   note: string;
   postedByStaffProfileId: string;
   postedByName: string;
 };
-
-function standardTimes(shiftType: "day_shift" | "night_shift") {
-  return shiftType === "day_shift"
-    ? { shift_start: "06:30", shift_end: "19:00" }
-    : { shift_start: "18:30", shift_end: "07:00" };
-}
 
 export function CommandShortShiftAlertClient({
   authContext,
@@ -37,7 +33,7 @@ export function CommandShortShiftAlertClient({
   const [staffOptions, setStaffOptions] = useState<ShiftStatusStaffOption[]>([]);
   const [form, setForm] = useState<ShortShiftForm>(() => ({
     shiftDate: initialWindow.shiftDate,
-    shiftType: initialWindow.shiftType === "day" ? "day_shift" : "night_shift",
+    shiftType: "",
     rtsOn: "",
     rtsRequired: "",
     note: "",
@@ -80,9 +76,11 @@ export function CommandShortShiftAlertClient({
     form.rtsOn === "" ? null : Number(form.rtsOn),
     form.rtsRequired === "" ? null : Number(form.rtsRequired)
   );
+  const times = form.shiftType ? standardTimesForShiftType(form.shiftType) : null;
   const canPost = Boolean(
     activeScheduleVersionId &&
       form.shiftDate &&
+      times &&
       form.rtsOn !== "" &&
       form.rtsRequired !== "" &&
       postedBy &&
@@ -91,6 +89,11 @@ export function CommandShortShiftAlertClient({
 
   const postShortShift = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (!times) {
+      setError("Choose Day Shift or Night Shift.");
+      return;
+    }
 
     if (!canPost) {
       setError(
@@ -105,7 +108,6 @@ export function CommandShortShiftAlertClient({
     setError("");
     setMessage("");
 
-    const times = standardTimes(form.shiftType);
     const noteParts = [
       `RTs ${form.rtsOn} scheduled / ${form.rtsRequired} needed`,
       `Short by ${formatShiftStatusNumber(staffing.shortAmount)}`
@@ -136,6 +138,7 @@ export function CommandShortShiftAlertClient({
       return;
     }
 
+    setForm(current => ({ ...current, shiftType: "" }));
     setMessage("Short Shift Alert posted.");
   };
 
@@ -159,7 +162,7 @@ export function CommandShortShiftAlertClient({
 
         <form onSubmit={postShortShift} className="space-y-4">
           <section className="rounded-3xl border border-white bg-white/95 p-4 shadow-soft">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid gap-3">
               <label className="block">
                 <span className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Shift date</span>
                 <input
@@ -169,17 +172,12 @@ export function CommandShortShiftAlertClient({
                   className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
                 />
               </label>
-              <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Shift</span>
-                <select
-                  value={form.shiftType}
-                  onChange={(event) => setForm((current) => ({ ...current, shiftType: event.target.value as ShortShiftForm["shiftType"] }))}
-                  className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
-                >
-                  <option value="day_shift">Day Shift</option>
-                  <option value="night_shift">Night Shift</option>
-                </select>
-              </label>
+              <ShortShiftTypePicker
+                value={form.shiftType}
+                onChange={shiftType => setForm(current => ({ ...current, shiftType }))}
+                disabled={saving}
+              />
+              {times && <ShortShiftHours {...times} />}
             </div>
           </section>
 

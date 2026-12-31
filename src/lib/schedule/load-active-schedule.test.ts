@@ -149,6 +149,24 @@ describe("schedule date window", () => {
 });
 
 describe("employee snapshot reuse", () => {
+  it("loads only short-shift response flags when opening alerts from the schedule", async () => {
+    const db = database([entry("today", "2026-10-28")]);
+    db.tables.coverage_offers = [
+      { id: "1", shift_shortage_id: "short1", offered_by_staff_profile_id: "staff", department_id: "department", status: "offered" },
+      { id: "2", shift_shortage_id: "short2", offered_by_staff_profile_id: "other", department_id: "department", status: "offered" }
+    ];
+    const previous = await db.load();
+    expect(previous.activeSchedule?.sentShortageIds).toBeUndefined();
+    db.calls.length = 0;
+    const alerts = await db.load(false, { change: "alerts", alerts: true, previous });
+    expect(alerts.activeSchedule?.sentShortageIds).toEqual(["short1"]);
+    expect(alerts.personalEntries).toBeUndefined();
+    expect(db.calls.map(url => url.pathname.split("/").at(-1))).toEqual(["departments", "coverage_offers"]);
+    db.tables.coverage_offers = [];
+    const refreshed = await db.load(false, { previous: alerts, change: "offers", alerts: true });
+    expect(refreshed.activeSchedule?.sentShortageIds).toEqual([]);
+  });
+
   it("keeps history out of the personal read and requests only the actor's shifts and offer feeds", async () => {
     const others = Array.from({ length: 3072 }, (_, i) =>
       entry("old-" + i, "2026-05-10", { staff_profile_id: "other" }));

@@ -8,7 +8,7 @@ import { DepartmentAnnouncementStrip } from "@/components/DepartmentAnnouncement
 import { IcuCommandCenterClient } from "@/components/IcuCommandCenterClient";
 import { LeadNotePreview } from "@/components/LeadBoardPreviews";
 import { signOutAndRedirect } from "@/lib/auth/client-session";
-import { canManageIcuLifecycle } from "@/lib/auth/access";
+import { canManageIcuLifecycle, canPostShortShift } from "@/lib/auth/access";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
 import { fetchLeadCommunicationNewCount, LeadCommunicationBoardModal } from "@/components/LeadCommunicationBoardModal";
 import { RtAideNotesModal } from "@/components/RtAideNotesModal";
@@ -98,7 +98,7 @@ export function CommandCenterClient({
             <Link href="/command-center/phone-list" className={quickOperationClass}><QuickOperation icon={Phone} title="Phone List" description="Staff & extensions" /></Link>
             <button type="button" onClick={() => setRtAideNotesOpen(true)} aria-label="Aide Communication Board" className={quickOperationClass}><QuickOperation icon={Users} title="Aide Board" description="Notes & questions" /></button>
             <Link href="/operations/rental-management" className={quickOperationClass}><QuickOperation icon={ShoppingCart} title="Rental Management" description="Equipment & status" /></Link>
-            <Link href="/command-center/short-shift-alert" className={quickOperationClass}><QuickOperation icon={CalendarDays} title="Short Shift Alert" description="Manage coverage" /></Link>
+            {canPostShortShift(authContext) && <Link href="/command-center/short-shift-alert" className={quickOperationClass}><QuickOperation icon={CalendarDays} title="Short Shift Alert" description="Manage coverage" /></Link>}
           </div>
         </section>
 

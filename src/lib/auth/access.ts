@@ -28,6 +28,15 @@ export function hasOrderManagementAccess(context: Pick<AuthenticatedUserContext,
   return context.role === "admin" || context.operationsRole === "aide";
 }
 
+export function canManageMobileAlerts(context: Pick<AuthenticatedUserContext, "role">) {
+  return context.role === "lead";
+}
+
+// Dedicated Command Center sessions use a separate, attributed posting flow.
+export function canPostShortShift(context: Pick<AuthenticatedUserContext, "role" | "operationsRole">) {
+  return canManageMobileAlerts(context) || isCommandCenter(context);
+}
+
 export function canManageShiftStatus(context: Pick<AuthenticatedUserContext, "role" | "operationsRole">) {
   return context.role === "admin" || context.role === "lead" || isCommandCenter(context);
 }

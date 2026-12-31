@@ -97,37 +97,39 @@ export function ShiftPostCard({
         <StaffTypeBadge staffType={post.staffType} isAide={isAide} />
       </div>
 
-      <div className="mt-4 grid gap-2 sm:grid-cols-3">
-        {actionButtons.map((button) => (
-          <button
-            key={button.label}
-            type="button"
-            onClick={button.onClick}
-            disabled={button.disabled}
-            className="rounded-2xl border border-slate-200 bg-white px-3 py-3 text-center text-sm font-extrabold text-slate-700 shadow-sm transition hover:border-cyan-200 hover:bg-cyan-50 disabled:bg-slate-100 disabled:text-slate-400"
-          >
-            {button.label}
-          </button>
-        ))}
-        {onResolve && (
-          <button
-            type="button"
-            onClick={onResolve}
-            className="rounded-2xl border border-emerald-100 bg-emerald-50 px-3 py-3 text-center text-sm font-extrabold text-emerald-700 shadow-sm"
-          >
-            Resolve
-          </button>
-        )}
-        {onCancelShortShift && (
-          <button
-            type="button"
-            onClick={onCancelShortShift}
-            className="rounded-2xl border border-rose-100 bg-rose-50 px-3 py-3 text-center text-sm font-extrabold text-rose-700 shadow-sm"
-          >
-            Cancel Alert
-          </button>
-        )}
-      </div>
+      {(actionButtons.length > 0 || onResolve || onCancelShortShift) && (
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          {actionButtons.map((button) => (
+            <button
+              key={button.label}
+              type="button"
+              onClick={button.onClick}
+              disabled={button.disabled}
+              className="rounded-2xl border border-slate-200 bg-white px-3 py-3 text-center text-sm font-extrabold text-slate-700 shadow-sm transition hover:border-cyan-200 hover:bg-cyan-50 disabled:bg-slate-100 disabled:text-slate-400"
+            >
+              {button.label}
+            </button>
+          ))}
+          {onResolve && (
+            <button
+              type="button"
+              onClick={onResolve}
+              className="rounded-2xl border border-emerald-100 bg-emerald-50 px-3 py-3 text-center text-sm font-extrabold text-emerald-700 shadow-sm"
+            >
+              Resolve
+            </button>
+          )}
+          {onCancelShortShift && (
+            <button
+              type="button"
+              onClick={onCancelShortShift}
+              className="rounded-2xl border border-rose-100 bg-rose-50 px-3 py-3 text-center text-sm font-extrabold text-rose-700 shadow-sm"
+            >
+              Cancel Alert
+            </button>
+          )}
+        </div>
+      )}
     </article>
   );
 }

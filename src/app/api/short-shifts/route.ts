@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { isCommandCenter } from "@/lib/auth/access";
+import { canPostShortShift, isCommandCenter } from "@/lib/auth/access";
 import { getAuthenticatedUserContext } from "@/lib/auth/current-user";
 import { sendShortShiftNotifications } from "@/lib/notifications/web-push";
 import { createClient } from "@/lib/supabase/server";
 import type { ShiftShortageSeverity, ShiftType } from "@/lib/schedule/supabase-schedule";
 
-const shiftTypes = new Set(["day_shift", "night_shift", "pft", "pulmonary_rehab", "rt_aide", "flexible"]);
+const shiftTypes = new Set(["day_shift", "night_shift"]);
 const severities = new Set(["short", "urgent"]);
 
 export const runtime = "nodejs";
@@ -52,7 +52,7 @@ export async function POST(request: Request) {
   }
 
   const commandCenterUser = isCommandCenter(auth.context);
-  if (auth.context.role !== "admin" && auth.context.role !== "lead" && !commandCenterUser) {
+  if (!canPostShortShift(auth.context)) {
     return NextResponse.json({ error: "Permission denied" }, { status: 403 });
   }
 

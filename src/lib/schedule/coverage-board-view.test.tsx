@@ -123,3 +123,20 @@ it("uses the latest rendered revisions for direct My Schedule actions", async ()
   expect(client.rpc).toHaveBeenCalledExactlyOnceWith("post_shift_requests",
     expect.objectContaining({ expected_inactive: revisions }));
 });
+
+it.each(["staff", "admin"] as const)("shows short alerts read-only for %s", async role => {
+  const alert = {
+    id: "shortage", department_id: "dept", schedule_version_id: "v1", shift_date: "2026-09-19",
+    shift_type: "day_shift", shift_start: "06:30", shift_end: "19:00", severity: "short", message: "Need an RT"
+  } as const;
+  const activeSchedule = adaptActiveSchedule({ id: "v1" } as ScheduleVersionRow, shifts,
+    [alert, { ...alert, id: "old", shift_date: "2026-09-17", message: "Expired" }], [], [request]);
+  activeSchedule.sentShortageIds = [];
+  client.useActiveSchedule.mockReturnValue({ state: { activeSchedule, timezone: "America/Los_Angeles" }, refresh: client.refresh });
+  render(<AppClient authContext={{ ...employee, role }} initialTab="shift-alerts" />);
+  await act(() => vi.dynamicImportSettled());
+  expect(screen.getByText("Need an RT")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /I Can Cover|Offer sent|Resolve|Cancel Alert|Create Short Shift/ })).toBeNull();
+  expect(screen.queryByText(/Expired|Cover.Switch|Offer Switch|Switch Requested|Create Short Shift|Enter Exception|Time Card/)).toBeNull();
+  expect(client.useActiveSchedule).toHaveBeenCalledWith(expect.objectContaining({ alerts: false, personal: false }));
+});

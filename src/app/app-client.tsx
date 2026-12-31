@@ -14,7 +14,7 @@ import { NotificationCenter } from "@/components/NotificationCenter";
 import { StaffDirectory } from "@/components/StaffDirectory";
 import { useStaffDirectory } from "@/lib/schedule/use-staff-directory";
 import { getProfileDashboardShortcut } from "@/lib/admin/navigation";
-import { canViewIcuCommandCenter } from "@/lib/auth/access";
+import { canManageMobileAlerts, canViewIcuCommandCenter } from "@/lib/auth/access";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveSchedule } from "@/lib/schedule/use-active-schedule";
 import { signOutAndRedirect } from "@/lib/auth/client-session";
@@ -528,28 +528,29 @@ function EmployeeSession({ authContext, developmentFallback, initialTab = "sched
   const [showPastDays, setShowPastDays] = useState(false);
   const [historyStart, setHistoryStart] = useState<string>();
   const [scheduleView, setScheduleView] = useState<ScheduleView>({ filter: "day", selected: "", expanded: true });
-  const personal = activeTab === "manage-schedule" || activeTab === "shift-board" || activeTab === "time-card";
+  const personal = activeTab === "manage-schedule" || activeTab === "shift-board";
+  const alerts = activeTab === "shift-alerts";
+  const showShiftScreen = personal || alerts;
   const { state: scheduleState, refresh: loadActiveSchedule } = useActiveSchedule({
     authContext, includeHistory: showPastDays && activeTab === "schedule", historyStart, developmentFallback,
-    personal, visible: activeTab === "schedule" || personal
+    personal, alerts: alerts && canManageMobileAlerts(authContext), visible: activeTab === "schedule" || showShiftScreen
   });
   const refreshTitles = useCallback(() => loadActiveSchedule("titles"), [loadActiveSchedule]);
   const directory = useStaffDirectory(authContext, activeTab === "staff" && !developmentFallback,
     scheduleState.coworkerTitles, refreshTitles, Boolean(scheduleState.error));
 
-  // The menu and both personal views share one chunk. Keep its resolved
-  // components for this session so even the first cached tap renders directly.
+  // Retain the shift screens in memory after the first visit.
   const [screens, setScreens] = useState<typeof import("@/components/EmployeeShiftScreens")>();
   const [chunkFailed, setChunkFailed] = useState(false);
   useEffect(() => {
-    if (!personal || screens || chunkFailed) return;
+    if (!showShiftScreen || screens || chunkFailed) return;
     let disposed = false;
     void import("@/components/EmployeeShiftScreens").then(
       module => { if (!disposed) setScreens(module); },
       () => { if (!disposed) setChunkFailed(true); }
     );
     return () => { disposed = true; };
-  }, [personal, screens, chunkFailed]);
+  }, [showShiftScreen, screens, chunkFailed]);
 
   const positions = useRef<Partial<Record<TabId, number>>>({});
   const restore = useRef(false);
@@ -561,7 +562,7 @@ function EmployeeSession({ authContext, developmentFallback, initialTab = "sched
   }, [activeTab]);
   const waiting = activeTab === "staff" ? directory.loading :
     activeTab === "schedule" ? scheduleState.loading || scheduleState.historyLoading :
-    activeTab === "manage-schedule" || activeTab === "shift-board"
+    showShiftScreen
       ? (!screens && !chunkFailed) || scheduleState.loading || scheduleState.personalLoading : false;
   useLayoutEffect(() => {
     if (!restore.current || waiting) return;
@@ -602,7 +603,7 @@ function EmployeeSession({ authContext, developmentFallback, initialTab = "sched
         />
         <div className="mx-auto max-w-xl px-4 pb-5 pt-3 sm:px-5">
           <AuthNotice authContext={authContext} developmentFallback={developmentFallback} />
-          {scheduleState.error && (activeTab === "schedule" || activeTab === "manage-schedule" || activeTab === "shift-board") && (
+          {scheduleState.error && (activeTab === "schedule" || showShiftScreen) && (
             <button
               type="button"
               onClick={() => { void loadActiveSchedule(); }}
@@ -640,7 +641,7 @@ function EmployeeSession({ authContext, developmentFallback, initialTab = "sched
               }}
             />
           )}
-          {(activeTab === "manage-schedule" || activeTab === "shift-board") && !screens && (
+          {showShiftScreen && !screens && (
             chunkFailed
               ? <button type="button" className="min-h-11 px-4 font-bold text-cyan-700" onClick={() => setChunkFailed(false)}>
                   Unable to load shifts. Retry
@@ -658,19 +659,12 @@ function EmployeeSession({ authContext, developmentFallback, initialTab = "sched
               onChanged={loadActiveSchedule}
             />
           )}
-          {activeTab === "time-card" && (
-            <section className="rounded-3xl bg-white p-5 shadow-soft">
-              <h2 className="text-2xl font-black text-hospital-ink">Time Card</h2>
-              <div className="mt-5 grid gap-3">
-                <button className="min-h-16 rounded-2xl bg-cyan-50 p-5 text-left font-extrabold text-cyan-800" onClick={() => navigate("shift-board")}>Cover Switch</button>
-                <a className="min-h-16 rounded-2xl bg-cyan-50 p-5 font-extrabold text-cyan-800" href="/etime">Enter Exception</a>
-              </div>
-            </section>
-          )}
-          {activeTab === "shift-board" && screens && (
+          {(alerts || activeTab === "shift-board") && screens && (
             <screens.ShiftBoardScreen
+              key={activeTab}
+              alertsOnly={alerts}
               authContext={authContext}
-              schedule={scheduleState.ownSchedule}
+              schedule={alerts ? scheduleState.activeSchedule : scheduleState.ownSchedule}
               timezone={scheduleState.timezone}
               loading={scheduleState.loading || scheduleState.personalLoading}
               error={scheduleState.error}

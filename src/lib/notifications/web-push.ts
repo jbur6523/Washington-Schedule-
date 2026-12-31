@@ -114,7 +114,7 @@ function getShortShiftPayload(input: SendShortShiftNotificationInput) {
     body: urgent
       ? `${shiftLabel} urgently needs coverage. Tap to view.`
       : `${shiftLabel} is short on ${dateLabel}. Tap to view.`,
-    url: "/?tab=cover-switch"
+    url: "/?tab=shift-alerts"
   };
 }
 

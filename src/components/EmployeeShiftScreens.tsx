@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowLeftRight, Ban, CalendarDays, Clock3, Plus, Undo2, UserMinus, Users } from "lucide-react";
+import { ArrowLeftRight, Ban, BellRing, CalendarDays, Clock3, Plus, Undo2, UserMinus, Users } from "lucide-react";
+import { ShortShiftHours, ShortShiftTypePicker, type ShortShiftType } from "@/components/ShortShiftTypePicker";
 import { ShiftPostCard } from "@/components/ShiftPostCard";
 import { StaffTypeBadge } from "@/components/StaffTypeBadge";
 import { StatusChip } from "@/components/StatusChip";
+import { canManageMobileAlerts } from "@/lib/auth/access";
 import type { AuthenticatedUserContext } from "@/lib/auth/types";
 import { createClient } from "@/lib/supabase/client";
 import { addDaysToIsoDate, dateOnly, isoDate } from "@/lib/schedule/schedule-dates";
@@ -48,7 +50,7 @@ type RemoveSelfTarget = {
 
 type ShortShiftForm = {
   shift_date: string;
-  shift_type: ShiftType;
+  shift_type: ShortShiftType | "";
   shift_start: string;
   shift_end: string;
   severity: ShiftShortageSeverity;
@@ -88,9 +90,9 @@ const emptyAddShiftForm: AddShiftForm = {
 
 const emptyShortShiftForm: ShortShiftForm = {
   shift_date: "",
-  shift_type: "day_shift",
-  shift_start: "06:30",
-  shift_end: "19:00",
+  shift_type: "",
+  shift_start: "",
+  shift_end: "",
   severity: "short",
   message: ""
 };
@@ -1144,6 +1146,7 @@ export function ManageScheduleScreen({
 }
 
 export function ShiftBoardScreen({
+  alertsOnly = false,
   authContext,
   schedule,
   timezone,
@@ -1152,6 +1155,7 @@ export function ShiftBoardScreen({
   developmentFallback,
   onChanged
 }: {
+  alertsOnly?: boolean;
   authContext: AuthenticatedUserContext;
   schedule: ActiveSchedule | null;
   timezone: string;
@@ -1181,33 +1185,37 @@ export function ShiftBoardScreen({
   const [success, setSuccess] = useState("");
   const { pending, submit, deliveryWarning } = useShiftAction(onChanged, setSuccess, setActionError);
   const saving = savingShortShift || !!pending;
-  const canManageShortShift = authContext.role === "admin" || authContext.role === "lead";
-  const posts = useCurrentCoveragePosts(
+  const canManageShortShift = canManageMobileAlerts(authContext);
+  const heading = alertsOnly ? "Shift Alerts" : "Cover/Switch";
+  const currentPosts = useCurrentCoveragePosts(
     developmentFallback ? allShiftPosts : schedule?.shiftPosts ?? emptyShiftPosts,
     timezone
   );
+  const posts = useMemo(() => alertsOnly
+    ? currentPosts.filter(post => post.type === "Short Shift")
+    : currentPosts, [alertsOnly, currentPosts]);
   const ownScheduledShifts = useMemo(() => {
-    if (!schedule || !authContext.staffProfileId) {
+    if (alertsOnly || !schedule || !authContext.staffProfileId) {
       return [];
     }
 
     return schedule.effectiveEntries
       .filter((entry) => entry.staff_profile_id === authContext.staffProfileId && entry.entry_status === "scheduled")
       .sort((a, b) => `${a.shift_date} ${a.shift_start}`.localeCompare(`${b.shift_date} ${b.shift_start}`));
-  }, [authContext.staffProfileId, schedule]);
+  }, [alertsOnly, authContext.staffProfileId, schedule]);
   const visiblePosts = useMemo(
     () => buildCoverageBoard(posts, schedule?.offers, authContext.staffProfileId, schedule?.sentShortageIds),
     [posts, schedule?.offers, authContext.staffProfileId, schedule?.sentShortageIds]
   );
   const requestsById = useMemo(
-    () => new Map(schedule?.requests.map(request => [request.id, request])),
-    [schedule?.requests]
+    () => new Map(alertsOnly ? [] : schedule?.requests.map(request => [request.id, request])),
+    [alertsOnly, schedule?.requests]
   );
   const selectedRequest = selectedAction?.post.shiftRequestId
     ? requestsById.get(selectedAction.post.shiftRequestId) ?? null
     : null;
   const currentAction = useMemo(() => {
-    if (!selectedAction) return false;
+    if (!selectedAction || (selectedAction.post.type === "Short Shift" && !canManageShortShift)) return false;
     const available = visiblePosts.some(row => !row.ownRequest && (
       selectedAction.kind === "coverage"
         ? row.coveragePost?.id === selectedAction.post.id && !row.coverageSent
@@ -1215,7 +1223,7 @@ export function ShiftBoardScreen({
     ));
     if (!available || selectedAction.post.shiftShortageId) return available;
     return selectedRequest?.status === "active" && selectedRequest.updated_at === selectedAction.revision;
-  }, [selectedAction, visiblePosts, selectedRequest]);
+  }, [selectedAction, visiblePosts, selectedRequest, canManageShortShift]);
   const { selectedRequestShift, selectedWeek, eligibleSwitchShifts } = useMemo(() => {
     const shift = selectedRequest ? getRequestShift(selectedRequest) : null;
     const week = shift ? getWeekRange(shift.shift_date) : null;
@@ -1364,6 +1372,7 @@ export function ShiftBoardScreen({
     }
 
     if (selectedAction.post.shiftShortageId) {
+      if (!canManageShortShift) return;
       return submit(
         {
           kind: "short",
@@ -1425,7 +1434,7 @@ export function ShiftBoardScreen({
   const createShortShift = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (!schedule || !canManageShortShift) {
+    if (saving || !schedule || !canManageShortShift || !shortShiftForm.shift_type) {
       return;
     }
 
@@ -1447,11 +1456,11 @@ export function ShiftBoardScreen({
         severity: shortShiftForm.severity,
         message: shortShiftForm.message.trim() || null
       })
-    });
+    }).catch(() => null);
 
     setSaving(false);
 
-    if (!response.ok) {
+    if (!response?.ok) {
       setActionError("Unable to create Short Shift alert.");
       return;
     }
@@ -1501,20 +1510,21 @@ export function ShiftBoardScreen({
         relatedStatuses={statuses}
         coverageActionLabel={ownRequest ? "Your request" : coverageSent ? "Offer sent" : undefined}
         switchActionLabel={ownRequest ? "Your request" : switchSent ? "Offer sent" : undefined}
-        coverageActionDisabled={saving || ownRequest || coverageSent}
+        coverageActionDisabled={saving || ownRequest || coverageSent || (alertsOnly && !schedule?.sentShortageIds)}
         switchActionDisabled={saving || ownRequest || switchSent}
-        onOfferCoverage={coveragePost ? () => openAction("coverage", coveragePost) : undefined}
+        onOfferCoverage={coveragePost && (post.type !== "Short Shift" || canManageShortShift)
+          ? () => openAction("coverage", coveragePost) : undefined}
         onOfferSwitch={switchPost ? () => openAction("switch", switchPost) : undefined}
         onResolve={canManageShortShift && post.shiftShortageId ? () => void resolveShortShift(post, "resolved") : undefined}
         onCancelShortShift={canManageShortShift && post.shiftShortageId ? () => void resolveShortShift(post, "cancelled") : undefined}
       />
     ));
-  }, [canManageShortShift, visiblePosts, requestsById, saving, onChanged]);
+  }, [alertsOnly, schedule?.sentShortageIds, canManageShortShift, visiblePosts, requestsById, saving, onChanged]);
 
   if (loading) {
     return (
       <section className="rounded-3xl border border-white bg-white/95 p-4 shadow-soft">
-        <p className="text-sm font-bold text-slate-500">Loading Cover/Switch...</p>
+        <p className="text-sm font-bold text-slate-500">Loading {heading}...</p>
       </section>
     );
   }
@@ -1522,7 +1532,7 @@ export function ShiftBoardScreen({
   if (error) {
     return (
       <section className="rounded-3xl border border-rose-100 bg-rose-50 p-4 shadow-soft">
-        <h2 className="text-lg font-black text-rose-950">Unable to load Cover/Switch</h2>
+        <h2 className="text-lg font-black text-rose-950">Unable to load {heading}</h2>
         <p className="mt-2 text-sm font-bold leading-6 text-rose-800">{error}</p>
       </section>
     );
@@ -1533,37 +1543,48 @@ export function ShiftBoardScreen({
       <section className="rounded-3xl border border-cyan-100 bg-white/95 p-4 shadow-soft">
         <div className="flex gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-cyan-50 text-cyan-700">
-            <ArrowLeftRight size={21} />
+            {alertsOnly ? <BellRing size={21} /> : <ArrowLeftRight size={21} />}
           </span>
           <div>
-            <h2 className="text-lg font-black text-hospital-ink">Cover/Switch</h2>
-            <p className="mt-1 text-sm font-semibold leading-6 text-slate-600">Post a shift for coverage or switch with someone.</p>
+            <h2 className="text-lg font-black text-hospital-ink">{heading}</h2>
+            <p className="mt-1 text-sm font-semibold leading-6 text-slate-600">
+              {alertsOnly ? "Current and upcoming short shifts." : "Post a shift for coverage or switch with someone."}
+            </p>
           </div>
         </div>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => {
-            resetPostFlow();
-            setPostSnapshot(postFlowOpen ? undefined : {
-              version: schedule?.version.id ?? "",
-              inactiveRevisions: { ...schedule?.inactiveRevisions }
-            });
-            setActionError("");
-            setSuccess("");
-          }}
-          className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-cyan-700 px-4 text-sm font-extrabold text-white shadow-sm"
-        >
-          <ArrowLeftRight size={18} />
-          Offer Shift / Request Switch
-        </button>
+        {!alertsOnly && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => {
+              resetPostFlow();
+              setPostSnapshot(postFlowOpen ? undefined : {
+                version: schedule?.version.id ?? "",
+                inactiveRevisions: { ...schedule?.inactiveRevisions }
+              });
+              setActionError("");
+              setSuccess("");
+            }}
+            className="mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-cyan-700 px-4 text-sm font-extrabold text-white shadow-sm"
+          >
+            <ArrowLeftRight size={18} />
+            Offer Shift / Request Switch
+          </button>
+        )}
         {canManageShortShift && !developmentFallback && schedule && (
           <button
             type="button"
-            onClick={() => setShortShiftOpen((current) => !current)}
+            aria-expanded={shortShiftOpen}
+            disabled={saving}
+            onClick={() => {
+              setShortShiftForm(emptyShortShiftForm);
+              setShortShiftOpen(!shortShiftOpen);
+              setActionError("");
+              setSuccess("");
+            }}
             className="mt-2 inline-flex min-h-10 w-full items-center justify-center rounded-2xl border border-rose-700 bg-rose-700 px-4 text-xs font-extrabold text-white shadow-sm shadow-rose-900/20"
           >
-            Create Short Shift
+            {shortShiftOpen ? "Close form" : "Create Short Shift"}
           </button>
         )}
       </section>
@@ -1896,7 +1917,7 @@ export function ShiftBoardScreen({
         </p>
       )}
 
-      {shortShiftOpen && (
+      {shortShiftOpen && canManageShortShift && schedule && (
         <form onSubmit={createShortShift} className="rounded-3xl border border-rose-100 bg-white/95 p-4 shadow-soft">
           <h3 className="text-lg font-black text-hospital-ink">Create Short Shift</h3>
           <div className="mt-4 grid gap-3">
@@ -1910,44 +1931,16 @@ export function ShiftBoardScreen({
                 className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
               />
             </label>
-            <label className="block">
-              <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Shift type</span>
-              <select
-                value={shortShiftForm.shift_type}
-                onChange={(event) =>
-                  setShortShiftForm(applyStandardShiftTimes(shortShiftForm, event.target.value as ShiftType))
-                }
-                className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
-              >
-                {Object.entries(shiftTypeLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Start</span>
-                <input
-                  type="time"
-                  value={shortShiftForm.shift_start}
-                  onChange={(event) => setShortShiftForm({ ...shortShiftForm, shift_start: event.target.value })}
-                  required
-                  className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">End</span>
-                <input
-                  type="time"
-                  value={shortShiftForm.shift_end}
-                  onChange={(event) => setShortShiftForm({ ...shortShiftForm, shift_end: event.target.value })}
-                  required
-                  className="mt-1 min-h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-sm font-bold text-hospital-ink outline-none focus:border-cyan-300"
-                />
-              </label>
-            </div>
+            <ShortShiftTypePicker
+              value={shortShiftForm.shift_type}
+              disabled={saving}
+              onChange={shift_type => setShortShiftForm(current => ({
+                ...current, shift_type, ...standardTimesForShiftType(shift_type)
+              }))}
+            />
+            {shortShiftForm.shift_type && (
+              <ShortShiftHours shift_start={shortShiftForm.shift_start} shift_end={shortShiftForm.shift_end} />
+            )}
             <label className="block">
               <span className="text-xs font-extrabold uppercase tracking-wide text-slate-400">Severity</span>
               <select
@@ -1978,6 +1971,7 @@ export function ShiftBoardScreen({
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setShortShiftOpen(false)}
               className="min-h-11 rounded-2xl border border-slate-200 bg-white px-3 text-sm font-extrabold text-slate-600"
             >
@@ -1985,7 +1979,7 @@ export function ShiftBoardScreen({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !shortShiftForm.shift_type}
               className="min-h-11 rounded-2xl bg-rose-700 px-3 text-sm font-extrabold text-white disabled:opacity-60"
             >
               {savingShortShift ? "Saving..." : "Create Alert"}
@@ -1994,10 +1988,12 @@ export function ShiftBoardScreen({
         </form>
       )}
 
-      {visiblePosts.length === 0 && (
+      {visiblePosts.length === 0 && !shortShiftOpen && (
         <section className="rounded-3xl border border-white bg-white/95 p-4 shadow-soft">
-          <p className="text-sm font-black text-hospital-ink">No active Cover/Switch posts yet.</p>
-          <p className="mt-1 text-sm font-bold text-slate-500">Post one of your shifts above.</p>
+          <p className="text-sm font-black text-hospital-ink">
+            {alertsOnly ? "No active short shift alerts." : "No active Cover/Switch posts yet."}
+          </p>
+          {!alertsOnly && <p className="mt-1 text-sm font-bold text-slate-500">Post one of your shifts above.</p>}
         </section>
       )}
 

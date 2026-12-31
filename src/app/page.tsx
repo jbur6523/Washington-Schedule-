@@ -74,7 +74,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<Re
   }
 
   const tab = params?.tab;
-  const initialTab = tab === "cover-switch" || tab === "shift-board" ? "shift-board"
-    : tab === "time-card" || tab === "manage-schedule" || tab === "staff" || tab === "gossip" ? tab : "schedule";
+  const initialTab = tab === "cover-switch" || tab === "time-card" || tab === "shift-alerts" ? "shift-alerts"
+    : tab === "shift-board" || tab === "manage-schedule" || tab === "staff" || tab === "gossip" ? tab : "schedule";
   return <AppClient authContext={auth.context} initialTab={initialTab} />;
 }

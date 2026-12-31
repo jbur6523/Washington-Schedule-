@@ -11,7 +11,7 @@ const emptySnapshot: ScheduleSnapshot = {
 };
 let subscriptionId = 0;
 type Refresh = (change?: ScheduleChange) => Promise<void>;
-type View = { includeHistory: boolean; historyStart?: string; personal: boolean; visible: boolean };
+type View = { includeHistory: boolean; historyStart?: string; personal: boolean; alerts: boolean; visible: boolean };
 type Pending = ScheduleChange | "all";
 
 const changeByTable: Record<string, Pending> = {
@@ -34,12 +34,13 @@ function merge(current: Pending | undefined, next: Pending): Pending {
 }
 
 export function useActiveSchedule({
-  authContext, includeHistory, historyStart, personal = false, visible = true, developmentFallback = false
+  authContext, includeHistory, historyStart, personal = false, alerts = false, visible = true, developmentFallback = false
 }: {
   authContext: AuthenticatedUserContext;
   includeHistory: boolean;
   historyStart?: string;
   personal?: boolean;
+  alerts?: boolean;
   visible?: boolean;
   developmentFallback?: boolean;
 }) {
@@ -53,7 +54,7 @@ export function useActiveSchedule({
   useEffect(() => {
     if (developmentFallback) return;
     const supabase = createClient();
-    let view: View = { includeHistory: false, personal: false, visible: false };
+    let view: View = { includeHistory: false, personal: false, alerts: false, visible: false };
     let disposed = false;
     let controller = new AbortController();
     let snapshot: ScheduleSnapshot | undefined;
@@ -91,6 +92,7 @@ export function useActiveSchedule({
           // or historical view was already available. Fulfil the latest view
           // even if that read discarded its earlier, now-obsolete cache.
           if (view.visible && result.activeSchedule && requested !== view) {
+            if (view.alerts && staffProfileId && !result.activeSchedule.sentShortageIds) pending = merge(pending, "alerts");
             if (view.personal && staffProfileId && !result.personalEntries) pending = merge(pending, "personal");
             if (view.includeHistory && needsHistory(result, view.historyStart)) pending = merge(pending, "history");
           }
@@ -126,6 +128,8 @@ export function useActiveSchedule({
         if (!inFlight || missed || next.personal || historyChanged) void run();
       } else if (historyChanged && (!snapshot || needsHistory(snapshot, next.historyStart))) {
         void run("history");
+      } else if (next.alerts && !old.alerts && !snapshot?.activeSchedule?.sentShortageIds) {
+        void run("alerts");
       } else if (next.personal && !old.personal && !snapshot?.personalEntries) {
         void run("personal");
       }
@@ -177,8 +181,8 @@ export function useActiveSchedule({
   }, [departmentId, staffProfileId, developmentFallback, scope]);
 
   useEffect(() => {
-    viewRef.current({ includeHistory, historyStart, personal, visible });
-  }, [includeHistory, historyStart, personal, visible, scope]);
+    viewRef.current({ includeHistory, historyStart, personal, alerts, visible });
+  }, [includeHistory, historyStart, personal, alerts, visible, scope]);
 
   const snapshot = loaded?.scope === scope ? loaded.snapshot : emptySnapshot;
   const ownSchedule = useMemo(() => {
